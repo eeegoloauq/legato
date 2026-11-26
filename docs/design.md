@@ -179,7 +179,8 @@ action. Esc clears the field, a second Esc leaves it. The page's list itself is 
 ## Playlists
 
 - Add to Playlist › in the song and album menus and the player's "…": New Playlist…, then the
-  listener's own playlists. Songs already in the playlist are left out ("Already in Road Trip").
+  listener's own playlists. Selecting a checked playlist removes the song or album. Selecting an
+  unchecked playlist adds any missing tracks. An album is checked when all its tracks are present.
 - New Playlist on the Playlists page, and in Add to Playlist ›. A small card asks for the name.
 - On the listener's own playlists: Remove from Playlist in a song's menu, Rename… and Delete
   Playlist… (confirmed, in red) in the playlist's menu. Other users' public playlists are read only.
