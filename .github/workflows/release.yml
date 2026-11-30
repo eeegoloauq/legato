@@ -47,7 +47,7 @@ jobs:
     needs: dist
     runs-on: ubuntu-latest
     # Fedora's own container: the spec's %check runs Fedora's validators.
-    container: fedora:44
+    container: fedora:46
     steps:
       - uses: actions/checkout@v7
       - run: dnf install -y rpm-build desktop-file-utils libappstream-glib tar python3
