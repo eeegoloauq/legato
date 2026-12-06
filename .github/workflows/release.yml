@@ -28,11 +28,10 @@ jobs:
       # carried, and rsvg renders the icons.
       - name: build dependencies
         timeout-minutes: 10
-        run: |
-          echo 'Acquire::Retries "3"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' |
-            sudo tee /etc/apt/apt.conf.d/99legato-retries >/dev/null
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config \
+        uses: eeegoloauq/.github/actions/apt-install@main
+        with:
+          packages: >-
+            cmake ninja-build pkg-config
             libgl-dev libegl-dev libxkbcommon-dev libmpv-dev qtkeychain-qt6-dev librsvg2-bin
       - name: qt
         run: echo "CMAKE_PREFIX_PATH=$(scripts/install-qt.sh)" >> "$GITHUB_ENV"
@@ -126,13 +125,17 @@ jobs:
             -o -name '*.pkg.tar.zst' -o -name '*.exe' \) -exec cp {} dist/ \;
           cd dist && sha256sum * > SHA256SUMS
       # The tag message is the headline; the items are the release's in the AppStream file.
+      - id: headline
+        uses: eeegoloauq/.github/actions/tag-release-notes@main
+        with:
+          mode: subject
+          output: ${{ runner.temp }}/subject.md
       - name: notes from the tag message and the AppStream file
         env:
           TAG: ${{ github.ref_name }}
+          SUBJECT: ${{ steps.headline.outputs.path }}
         run: |
-          git config --global --add safe.directory "$PWD"
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
-          { git tag -l --format='%(contents:subject)' "$TAG"; echo
+          { cat "$SUBJECT"; echo
             packaging/release-notes.py markdown "${TAG#v}"; } > "$RUNNER_TEMP/notes.md"
       - uses: softprops/action-gh-release@v3
         with:
@@ -143,19 +146,4 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
       # A beta outlives nothing newer: the one just published replaces the betas before it, and a
       # release its own. Their tags stay in git.
-      - name: remove older betas
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          current=${TAG#v}; current=${current%%-*}
-          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
-              --json tagName,isPrerelease \
-              --jq '.[] | select(.isPrerelease) | .tagName' |
-          while read -r tag; do
-            case $tag in v*) ;; *) continue ;; esac
-            base=${tag#v}; base=${base%%-*}
-            [ "$tag" = "$TAG" ] && continue
-            [ "$(printf '%s\n' "$base" "$current" | sort -V | tail -1)" = "$current" ] || continue
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
-          done
+      - uses: eeegoloauq/.github/actions/prune-prereleases@main
