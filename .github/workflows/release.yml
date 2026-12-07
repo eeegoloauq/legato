@@ -49,7 +49,7 @@ jobs:
     container: fedora:44
     steps:
       - uses: actions/checkout@v7
-      - run: dnf install -y rpm-build desktop-file-utils libappstream-glib tar python3
+      - run: dnf install -y rpm-build desktop-file-utils appstream tar python3
       - uses: actions/download-artifact@v8
         with:
           name: tarball

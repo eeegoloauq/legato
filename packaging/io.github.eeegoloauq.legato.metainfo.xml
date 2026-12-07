@@ -63,6 +63,17 @@
     <control>keyboard</control>
   </supports>
 
+  <screenshots>
+    <screenshot type="default">
+      <caption>Library home view with albums and floating player bar</caption>
+      <image>https://raw.githubusercontent.com/eeegoloauq/legato/main/docs/screenshots/home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Full-screen player with synced lyrics</caption>
+      <image>https://raw.githubusercontent.com/eeegoloauq/legato/main/docs/screenshots/player.png</image>
+    </screenshot>
+  </screenshots>
+
   <content_rating type="oars-1.1"/>
 
   <releases>

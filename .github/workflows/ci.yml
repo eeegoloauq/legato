@@ -188,6 +188,25 @@ jobs:
         run: |
           set -o pipefail
           ctest --test-dir build/ci --output-on-failure 2>&1 | tee test.log
+      # Package the already-built Release binary as a downloadable installer on CI runs
+      # (skipped when release.yml calls this workflow) so Windows builds can be tested without tags.
+      - name: installer
+        if: github.workflow == 'ci'
+        run: |
+          cmake --install build/ci --prefix dist/bundle
+          mkdir -p dist/bundle/licenses
+          cp -r dist/mpv/licenses dist/bundle/licenses/mpv
+          cp -r dist/qtkeychain/licenses dist/bundle/licenses/qtkeychain
+          cp LICENSE dist/bundle/licenses/LICENSE
+          sha=${GITHUB_SHA::7}
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
+            "/DVersion=0.0.0-$sha" "/DFileVersion=0.0.0" packaging/legato.iss
+      - uses: actions/upload-artifact@v7
+        if: github.workflow == 'ci'
+        with:
+          name: legato-windows-setup
+          path: dist/*.exe
+          retention-days: 7
       # The full log needs a GitHub login; annotations are public, so a failure stays readable.
       - name: failure details
         if: failure()
