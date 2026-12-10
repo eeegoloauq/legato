@@ -12,6 +12,7 @@
 ## Later
 
 - Beat-matched crossfade and DJ-style cue points
+- Optional Replay / listening milestones via companion `music-bot` `/api/rewind` JSON API (same-origin behind reverse proxy with Bearer token; visual scope — full Replay view vs milestones — TBD)
 
 ## Not planned
 
