@@ -57,8 +57,8 @@ GridView {
     // GridView fits whole cells into its width and ignores margins for that, so the gutters are
     // anchor margins; the right one leaves room for the last column's gap.
     anchors.fill: parent
-    anchors.leftMargin: Theme.gutter
-    anchors.rightMargin: Theme.gutter - Theme.columnGap
+    anchors.leftMargin: Theme.sideMargin(parent.width)
+    anchors.rightMargin: Theme.sideMargin(parent.width, Theme.columnGap)
     cellWidth: Math.floor(width / columns)
     cellHeight: coverSize + textHeight + Theme.rowGap
     bottomMargin: Theme.barHeight + 56

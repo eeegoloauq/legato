@@ -13,7 +13,7 @@ interface itself is neutral.
   - Pinned: albums, artists (round photo) and playlists pinned from their "…" menu, in the order
     they were pinned. Pins are kept on this computer, per server and account. A right click on a pin
     offers Unpin.
-  - Library: Recently Added, Artists, Albums, Songs, Favorites
+  - Library: Recently Added, Artists, Albums, Songs, Favorites, Radio
   - Playlists: All Playlists, then each playlist with a small cover
   - Settings at the bottom, a row like the others
 
@@ -23,8 +23,9 @@ interface itself is neutral.
   In a window narrower than 1000 px it takes no room: it stays away, and the sidebar button (F9)
   opens it over the content, with a shadow, until a page is chosen, the content is clicked or Esc.
 - **Content** scrolls under a sticky header with back and forward at the top left and the search
-  field at the top right. When the page
-  scrolls, the header turns translucent and shows the page title.
+  field at the top right. On wide windows, content centers within a 1240 px reading width while
+  scrollbars remain at the window edge. When the page scrolls, the header turns translucent and
+  shows the page title.
 - **Navigation**: every page, Settings included, opens in the content area on one history. Back
   returns to the previous page as it was left, scroll position included.
 - **Player bar** floats over the bottom of the content. Confirmations ("Added to Road Trip") show
@@ -104,7 +105,10 @@ volume buttons.
 
 ## Artist page
 
-- Round photo, name, Play, Shuffle and a favorite star.
+- Full-bleed hero photo banner with a blurred ambient fill on ultrawide screens, upper-middle
+  portrait crop, and smooth scrims into the page background. Left-aligned name, Play, Shuffle,
+  favorite star and "…" sit along its bottom edge. Without an artist photo, it falls back to a
+  compact header over the latest release's `PageTint`.
 - Latest Release on the left; Top Songs as a grid of three rows on the right. Top songs use the
   listener's play counts first and Last.fm's top tracks as fallback.
 - Albums, then Singles & EPs, then Appears On (other artists' albums with songs of this artist), as
@@ -135,7 +139,8 @@ volume buttons.
   and on the listener's own: Rename…, Delete Playlist….
 - A right click opens the same menu as "…" wherever there is one. An Up Next row's menu starts with
   Remove from Up Next; a song's menu on the listener's own playlist starts with Remove from
-  Playlist.
+  Playlist. The player bar and full-screen player menus include Sleep Timer (15, 30, 45, 60 min or
+  end of song).
 - A right-click menu opens at the pointer and flips up or left where the window ends. "…" opens its
   menu under the button, or over it where there is no room.
 - Play Next and Add to Queue with nothing playing start playing.
@@ -197,13 +202,15 @@ in random order.
 ## Lyrics
 
 Synced lyrics scroll with the song: the current line bright, earlier ones dim, a click seeks.
-Instrumental gaps show "• • •". In the side panel and the full-screen player.
+Instrumental gaps show three dots that fill across the gap with a gentle breath, then swell and
+collapse before the next line. In the side panel and the full-screen player.
 
 ## Full-screen player
 
-- Large blurred blobs in the cover's colors drift behind everything, darkened just enough for white
-  text to read (WCAG 4.5:1 on the brightest of them): a yellow cover more than a navy one. Close
-  with X or Esc.
+- Large blurred blobs in the cover's colors drift behind everything (speed scaled gently by the
+  track's BPM), darkened just enough for white text to read (WCAG 4.5:1 on the brightest of them):
+  a yellow cover more than a navy one. Opens and closes with a fade and subtle rise/scale
+  transition. Close with X or Esc.
 - Cover and controls on the left; lyrics or Up Next on the right, chosen with two buttons after the
   volume slider and remembered. With neither, everything is centered.
 - Title over "Artist — Album" with links, star and "…", the progress bar with times, the controls and
@@ -285,7 +292,7 @@ say what went wrong and what to do.
 
 The detail behind [the roadmap](roadmap.md).
 
-Out, for now: offline downloads, equalizer, visualizer, tray icon, internet radio, merged libraries
+Out, for now: offline downloads, equalizer, visualizer, tray icon, merged libraries
 of several servers, transcoding, volume leveling (gain tags in real libraries are too often wrong to
 apply, and measuring loudness would mean decoding every song in full), song change notifications
 (the desktop's media controls already show the song).
@@ -296,8 +303,7 @@ apply, and measuring loudness would mean decoding every song in full), song chan
   cannot send the headers threads need), over an invented library bundled into the page, made from
   `scripts/fake-subsonic.py`. No playback: the player bar shows a song and does not play it. First a
   size check of the build, compressed as Pages serves it: about 10 MB is fine.
-- Windows: media keys and the media flyout (SMTC), window snapping and shadow for the frameless
-  window.
+- Windows: window snapping and shadow for the frameless window (SMTC media keys and flyout are wired).
 - An endless Instant Mix.
 - A streaming quality setting (Opus, MP3) for slow connections.
 - Flatpak on Flathub, once its KDE runtime has Qt 6.12.

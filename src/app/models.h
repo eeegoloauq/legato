@@ -250,7 +250,7 @@ class LyricsModel : public QAbstractListModel
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
-    enum Role { TimeRole = Qt::UserRole + 1, TextRole };
+    enum Role { TimeRole = Qt::UserRole + 1, TextRole, EndTimeRole };
 
     explicit LyricsModel(QObject *parent = nullptr);
 

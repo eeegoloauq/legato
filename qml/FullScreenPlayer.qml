@@ -12,6 +12,9 @@ Rectangle {
 
     signal closed()
 
+    // 0 closed, 1 open; driven by Main during open/close transitions.
+    property real reveal: 1
+
     readonly property list<color> colors: Player.palette.length === 3 ? Player.palette : ["#5a52d6", "#ff7eb3", "#3fc1c9"]
     // What the right side shows: "lyrics", "queue" or "" (nothing), remembered across runs.
     property string side: "lyrics"
@@ -62,15 +65,21 @@ Rectangle {
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
     }
 
-    color: "#0d0d11"
+    color: "transparent"
     focus: true
 
     // The window has no title bar here: the background moves it, a double click maximizes it. (Main
-    // hides what is under the player, so nothing there can be clicked.)
+    // hides what is under the player once fully open, so nothing there can be clicked.)
     WindowDragArea {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#0d0d11"
+        opacity: root.reveal
     }
 
     GenCover {
@@ -82,7 +91,7 @@ Rectangle {
         speed: Player.playing
                ? (Player.bpm > 0 ? Math.max(0.55, Math.min(2.2, Player.bpm / 95.0)) : 1.0)
                : 0.35
-        opacity: 0.85
+        opacity: 0.85 * root.reveal
     }
 
     // Darkens the picture so white text reads on it: a fifth for a dark cover, more for a bright one,
@@ -91,11 +100,19 @@ Rectangle {
     Rectangle {
         anchors.fill: parent
         color: Qt.rgba(0, 0, 0, root.dimming)
+        opacity: root.reveal
 
         Behavior on color {
             ColorAnimation { duration: root.turnMs }
         }
     }
+
+    Item {
+        id: chrome
+
+        anchors.fill: parent
+        opacity: root.reveal
+        transform: Translate { y: (1 - root.reveal) * 32 }
 
     IconButton {
         x: 20
@@ -124,6 +141,7 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: root.sideShown ? parent.width * 0.48 : parent.width
+        scale: 0.94 + 0.06 * root.reveal
 
         Behavior on width {
             enabled: Theme.animationsOn
@@ -494,5 +512,6 @@ Rectangle {
 
     WheelScroll {
         flickable: queue
+    }
     }
 }

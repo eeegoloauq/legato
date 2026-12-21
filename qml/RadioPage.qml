@@ -20,8 +20,8 @@ ContentPage {
         anchors.fill: parent
         topMargin: Theme.headerHeight
         bottomMargin: Theme.barHeight + 56
-        leftMargin: Theme.gutter
-        rightMargin: Theme.gutter
+        leftMargin: Theme.sideMargin(width)
+        rightMargin: Theme.sideMargin(width)
         boundsBehavior: Flickable.StopAtBounds
         model: Library.radioStations
 

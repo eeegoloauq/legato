@@ -28,8 +28,8 @@ ContentPage {
         id: view
 
         anchors.fill: parent
-        anchors.leftMargin: Theme.gutter
-        anchors.rightMargin: Theme.gutter
+        anchors.leftMargin: Theme.sideMargin(parent.width)
+        anchors.rightMargin: Theme.sideMargin(parent.width)
         bottomMargin: Theme.barHeight + 56
         boundsBehavior: Flickable.StopAtBounds
         pixelAligned: true

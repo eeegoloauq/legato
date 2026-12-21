@@ -54,8 +54,8 @@ ListView {
     }
 
     anchors.fill: parent
-    anchors.leftMargin: Theme.gutter - 12
-    anchors.rightMargin: Theme.gutter - 12
+    anchors.leftMargin: Theme.sideMargin(parent.width, 12)
+    anchors.rightMargin: Theme.sideMargin(parent.width, 12)
     bottomMargin: Theme.barHeight + 56
     model: songs
     reuseItems: true

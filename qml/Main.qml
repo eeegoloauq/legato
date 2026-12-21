@@ -10,6 +10,13 @@ ApplicationWindow {
     id: window
 
     property bool fullScreenOpen: Qt.application.arguments.indexOf("--full-screen") >= 0
+    // 0 closed, 1 open; drives the open/close transition while keeping the shell hidden at rest.
+    property real fullScreenReveal: fullScreenOpen ? 1 : 0
+
+    Behavior on fullScreenReveal {
+        enabled: Theme.animationsOn
+        NumberAnimation { duration: Theme.panelMs; easing.type: Easing.InOutCubic }
+    }
     // The right panel: open or not, and which page it shows ("queue" or "lyrics").
     // --panel queue|lyrics opens it at start (development).
     readonly property int panelArg: Qt.application.arguments.indexOf("--panel")
@@ -228,7 +235,7 @@ ApplicationWindow {
         id: shell
 
         anchors.fill: parent
-        visible: !window.fullScreenOpen && Session.state !== Session.SignIn
+        visible: window.fullScreenReveal < 1 && Session.state !== Session.SignIn
         // The keyboard goes back to the page once it shows again (hidden items take no focus).
         onVisibleChanged: if (visible && window.currentPage) window.currentPage.forceActiveFocus()
 
@@ -434,11 +441,13 @@ ApplicationWindow {
 
     Loader {
         anchors.fill: parent
-        active: window.fullScreenOpen
+        active: window.fullScreenOpen || window.fullScreenReveal > 0
+        enabled: window.fullScreenOpen
         // Takes the keyboard from the grid behind it, so Esc reaches the player and arrows or
         // Enter do not move or play albums nobody sees.
         onLoaded: (item as Item).forceActiveFocus()
         sourceComponent: FullScreenPlayer {
+            reveal: window.fullScreenReveal
             onClosed: window.fullScreenOpen = false
         }
     }

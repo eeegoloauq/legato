@@ -42,6 +42,8 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
         return line.start < 0 ? -1.0 : line.start / 1000.0;
     case TextRole:
         return line.text;
+    case EndTimeRole:
+        return m_synced && index.row() + 1 < m_lines.size() ? m_lines.at(index.row() + 1).start / 1000.0 : -1.0;
     default:
         return {};
     }
@@ -50,7 +52,7 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> LyricsModel::roleNames() const
 {
     // "lyric": a delegate that is a button has a "text" of its own.
-    return {{TimeRole, "time"}, {TextRole, "lyric"}};
+    return {{TimeRole, "time"}, {TextRole, "lyric"}, {EndTimeRole, "endTime"}};
 }
 
 void LyricsModel::set(const Lyrics &lyrics)

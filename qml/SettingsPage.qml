@@ -193,8 +193,8 @@ ContentPage {
         Column {
             id: body
 
-            x: Theme.gutter
-            width: Math.min(740, view.width - 2 * Theme.gutter)
+            x: Theme.sideMargin(view.width)
+            width: Math.min(740, view.width - 2 * Theme.sideMargin(view.width))
             topPadding: Theme.headerHeight + 8
             bottomPadding: Theme.barHeight + 64
             spacing: 32

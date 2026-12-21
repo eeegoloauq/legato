@@ -113,6 +113,12 @@ QtObject {
     readonly property real panelWidth: 330
     readonly property real headerHeight: 52
     readonly property real gutter: 32
+    // Caps content reading width on wide/ultrawide windows so rows don't stretch titles and
+    // durations across the whole monitor while keeping scrollbars at the window edge.
+    readonly property real maxContentWidth: 1240
+    function sideMargin(viewWidth, extra = 0) {
+        return Math.max(gutter, Math.floor((viewWidth - maxContentWidth) / 2)) - extra
+    }
     // Covers keep their size and the width decides how many fit: as many columns of at least
     // coverMin as there is room for, up to maxColumns (four in the default window, five on a
     // maximized 1080p screen). A narrow window shows fewer covers, not smaller ones. Grids and
