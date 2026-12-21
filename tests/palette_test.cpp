@@ -73,6 +73,27 @@ private slots:
         QCOMPARE(QColor(square.pixel(25, 25)), QColor(Qt::green));
         QVERIFY(CoverProvider::decode("not an image", QSize(50, 50)).isNull());
     }
+
+    void blurSoftensSharpEdge()
+    {
+        QImage split(64, 64, QImage::Format_RGB32);
+        QPainter painter(&split);
+        painter.fillRect(0, 0, 32, 64, Qt::red);
+        painter.fillRect(32, 0, 32, 64, Qt::blue);
+        painter.end();
+
+        const QImage blurred = CoverProvider::blur(split, 6);
+        QCOMPARE(blurred.size(), split.size());
+        const QColor leftEdge(blurred.pixel(31, 32));
+        const QColor rightEdge(blurred.pixel(32, 32));
+        // The hard red/blue step melts smoothly across the seam.
+        QVERIFY(leftEdge.blue() > 40 && leftEdge.red() > 40);
+        QVERIFY(rightEdge.blue() > 40 && rightEdge.red() > 40);
+        // Far corners stay faithful to their side.
+        QVERIFY(QColor(blurred.pixel(2, 32)).red() > 220);
+        QVERIFY(QColor(blurred.pixel(61, 32)).blue() > 220);
+        QVERIFY(CoverProvider::blur(QImage()).isNull());
+    }
 };
 
 QTEST_MAIN(PaletteTest)

@@ -71,6 +71,7 @@ qt_add_qml_module(legato
     qml/Dropdown.qml
     qml/FavoritesPage.qml
     qml/FrameMeterPanel.qml
+    qml/FullScreenBackdrop.qml
     qml/FullScreenPlayer.qml
     qml/GenCover.qml
     qml/GlassPanel.qml
@@ -218,6 +219,7 @@ qt_add_shaders(legato "shaders"
   PREFIX /qt/qml/Legato
   FILES
     shaders/rounded.frag
+    shaders/backdrop.frag
     shaders/blobs.frag
     shaders/fade.frag
     shaders/shimmer.frag

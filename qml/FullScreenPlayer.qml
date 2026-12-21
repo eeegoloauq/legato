@@ -3,10 +3,11 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Legato
 
-// The full-screen player (docs/design.md, "Full-screen player"): drifting blobs in the cover's
-// colors. The cover and controls sit on the left and the lyrics or Up Next on the right, as the two
-// buttons by the volume choose; with neither, or lyrics chosen for a song without them, everything
-// is centered. Esc or the X closes it.
+// The full-screen player (docs/design.md, "Full-screen player"): layered blurred artwork drifting
+// calmly behind everything (falling back to palette blobs when there is no cover). The cover and
+// controls sit on the left and the lyrics or Up Next on the right, as the two buttons by the volume
+// choose; with neither, or lyrics chosen for a song without them, everything is centered. Esc or
+// the X closes it.
 Rectangle {
     id: root
 
@@ -82,29 +83,39 @@ Rectangle {
         opacity: root.reveal
     }
 
+    // Fallback blobs shown only when there is no cover art or while the first cover decodes.
     GenCover {
         anchors.fill: parent
+        visible: !backdrop.fullyOpaque
         radius: 0
         shadow: false
         colors: [root.color1, root.color2, root.color3]
         live: true
-        speed: Player.playing
-               ? (Player.bpm > 0 ? Math.max(0.55, Math.min(2.2, Player.bpm / 95.0)) : 1.0)
-               : 0.35
+        speed: Player.playing ? 0.55 : 0
         opacity: 0.85 * root.reveal
     }
 
-    // Darkens the picture so white text reads on it: a fifth for a dark cover, more for a bright one,
-    // as much as WCAG's 4.5:1 for white needs on the brightest of the colors (the blobs drift, so
-    // any of them can be under the text). It turns with the colors.
+    // Darkens the fallback blobs so white text reads at WCAG 4.5:1; the artwork backdrop handles
+    // its own per-pixel luminance cap directly in backdrop.frag.
     Rectangle {
         anchors.fill: parent
+        visible: !backdrop.fullyOpaque
         color: Qt.rgba(0, 0, 0, root.dimming)
         opacity: root.reveal
 
         Behavior on color {
             ColorAnimation { duration: root.turnMs }
         }
+    }
+
+    FullScreenBackdrop {
+        id: backdrop
+
+        anchors.fill: parent
+        coverArt: Player.hasSong ? Player.coverArt : ""
+        crossfadeMs: root.turnMs
+        playing: Player.playing
+        opacity: root.reveal
     }
 
     Item {

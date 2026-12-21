@@ -140,6 +140,8 @@ QtObject {
     readonly property int panelMs: 320
     // One full drift cycle of generated covers at speed 1.0.
     readonly property int driftMs: 9000
+    // One full serene cycle of the full-screen blurred artwork backdrop.
+    readonly property int backdropMs: 30000
 
     // A server's status dot (Session.servers): answers, does not, not known.
     function statusColor(status) {

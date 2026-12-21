@@ -207,10 +207,13 @@ collapse before the next line. In the side panel and the full-screen player.
 
 ## Full-screen player
 
-- Large blurred blobs in the cover's colors drift behind everything (speed scaled gently by the
-  track's BPM), darkened just enough for white text to read (WCAG 4.5:1 on the brightest of them):
-  a yellow cover more than a navy one. Opens and closes with a fade and subtle rise/scale
-  transition. Close with X or Esc.
+- Layered, heavily blurred copies of the playing album cover drift and rotate slowly behind
+  everything (pre-blurred on a worker thread from the 300 px cache bucket and composed in one
+  shader pass with cubic B-spline filtering). Blending happens in linear space with a gentle
+  saturation lift and a per-pixel highlight shoulder so white text reads at WCAG 4.5:1 on bright
+  covers without crushing dark ones. Falls back to drifting palette blobs when a song has no cover
+  art, and stops animating when paused, hidden, or with reduced motion. Opens and closes with a fade
+  and subtle rise/scale transition. Close with X or Esc.
 - Cover and controls on the left; lyrics or Up Next on the right, chosen with two buttons after the
   volume slider and remembered. With neither, everything is centered.
 - Title over "Artist — Album" with links, star and "…", the progress bar with times, the controls and
