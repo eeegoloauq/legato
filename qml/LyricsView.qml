@@ -187,7 +187,7 @@ Item {
                             readonly property real exitOpacity: exitT <= 0.28 ? 1
                                 : 1 - Math.pow((exitT - 0.28) / 0.72, 1.8)
 
-                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                             width: dots.dotSize
                             height: dots.dotSize
                             radius: dots.dotSize / 2
