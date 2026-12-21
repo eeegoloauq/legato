@@ -8,7 +8,7 @@
 - Streaming quality setting for slow connections
 - Flatpak on Flathub
 - macOS
-- Android (shared `src/core`, `libmpv-android`, Foreground Service + MediaSession, touch shell)
+- Android: separate repo (`legato-android`) using Kotlin, Jetpack Compose and Media3 (ExoPlayer)
 
 ## Later
 
