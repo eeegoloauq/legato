@@ -3,11 +3,12 @@
 ## Next
 
 - A web demo to try in the browser
-- Media keys and window snapping on Windows
+- Window snapping and shadow on Windows (SMTC media keys wired)
 - An endless Instant Mix
 - Streaming quality setting for slow connections
 - Flatpak on Flathub
 - macOS
+- Android (shared `src/core`, `libmpv-android`, Foreground Service + MediaSession, touch shell)
 
 ## Later
 
@@ -17,7 +18,7 @@
 ## Not planned
 
 - Offline downloads, equalizer, visualizer, tray icon
-- Internet radio, merged libraries, transcoding
+- Merged libraries, transcoding
 - Volume leveling: gain tags are too often wrong
 - Song change notifications: media controls already show the song
 
