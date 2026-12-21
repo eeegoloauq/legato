@@ -77,6 +77,18 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.5~beta.1" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Layered blurred album artwork backdrop in the full-screen player</li>
+          <li>Full-bleed artist hero banner, wider-window layout cap, and animated instrumental dots</li>
+          <li>Windows media controls (SMTC), sleep timer, and Navidrome internet radio</li>
+          <li>Toggle individual tracks and albums in playlists</li>
+          <li>Keep playlist scroll position when removing tracks</li>
+          <li>Fixed lyrics dot verticalCenter error on delegate creation</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-11-24">
       <description>
         <ul>
