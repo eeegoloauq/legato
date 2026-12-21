@@ -129,8 +129,8 @@ ApplicationWindow {
     function pageFor(route) {
         return {
             home: homePage, recent: recentPage, albums: albumsPage, album: albumPage, artists: artistsPage,
-            artist: artistPage, songs: songsPage, favorites: favoritesPage, playlists: playlistsPage,
-            playlist: playlistPage, settings: settingsPage
+            artist: artistPage, songs: songsPage, favorites: favoritesPage, radio: radioPage,
+            playlists: playlistsPage, playlist: playlistPage, settings: settingsPage
         }[route.page] ?? null
     }
 
@@ -510,6 +510,12 @@ ApplicationWindow {
         id: favoritesPage
 
         FavoritesPage {}
+    }
+
+    Component {
+        id: radioPage
+
+        RadioPage {}
     }
 
     Component {

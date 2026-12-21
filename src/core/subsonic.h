@@ -75,6 +75,7 @@ struct Song {
     QString coverArt;
     QString suffix;
     int duration = 0;     // seconds
+    int bpm = 0;          // OpenSubsonic
     int bitRate = 0;      // kbit/s
     int bitDepth = 0;     // OpenSubsonic
     int samplingRate = 0; // Hz, OpenSubsonic
@@ -121,6 +122,15 @@ struct Playlist {
     bool readonly = false;
 
     bool operator==(const Playlist &) const = default;
+};
+
+struct RadioStation {
+    QString id;
+    QString name;
+    QString streamUrl;
+    QString homePageUrl;
+
+    bool operator==(const RadioStation &) const = default;
 };
 
 struct AlbumWithSongs {
@@ -230,6 +240,11 @@ QList<Song> parseSimilarSongs(const QJsonObject &body);
 Starred parseStarred(const QJsonObject &body);
 QList<Playlist> parsePlaylists(const QJsonObject &body);
 PlaylistWithSongs parsePlaylist(const QJsonObject &body);
+QList<RadioStation> parseRadioStations(const QJsonObject &body);
+// True for synthetic ids assigned to internet radio streams ("radio:<id>").
+bool isRadioId(const QString &id);
+// Only plain http/https URLs with a host are allowed for external radio streams.
+bool isHttpStreamUrl(const QUrl &url);
 // search3: the songs only.
 QList<Song> parseSearchSongs(const QJsonObject &body);
 SearchResult parseSearch(const QJsonObject &body);
@@ -292,6 +307,7 @@ public:
     void starred(Done<Starred> done);
     void playlists(Done<QList<Playlist>> done);
     void playlist(const QString &id, Done<PlaylistWithSongs> done);
+    void radioStations(Done<QList<RadioStation>> done);
     // createPlaylist: a new playlist of the user's with `songIds`. The answer is the new playlist
     // (Subsonic 1.14 and later); an older server sends none, and its id is empty.
     void createPlaylist(const QString &name, const QStringList &songIds, Done<Playlist> done);

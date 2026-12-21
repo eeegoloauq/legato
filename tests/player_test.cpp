@@ -106,6 +106,42 @@ private slots:
         QTRY_VERIFY(!player.playing());
         QVERIFY(player.position() > 1);
     }
+
+    void sleepTimerAndBpm()
+    {
+        AudioServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<Song> songs;
+        QList<QUrl> urls;
+        for (int i = 0; i < 2; ++i) {
+            Song song;
+            song.id = QString::number(i);
+            song.duration = 2;
+            song.bpm = i == 0 ? 128 : 0;
+            songs.append(song);
+            urls.append(server.stream(i));
+        }
+
+        Player player;
+        QVERIFY(player.available());
+        player.setSilentFallback(true);
+        QTest::qWait(100);
+        player.play(songs, urls, 0, {});
+        QCOMPARE(player.bpm(), 128);
+        QTRY_VERIFY(player.position() > 0.1);
+
+        player.setSleepTimer(15);
+        QVERIFY(player.sleepRemaining() > 14 * 60);
+        QVERIFY(!player.sleepEndOfSong());
+        player.cancelSleepTimer();
+        QCOMPARE(player.sleepRemaining(), 0);
+
+        player.setSleepEndOfSong();
+        QVERIFY(player.sleepEndOfSong());
+        QTRY_VERIFY(!player.playing());
+        QCOMPARE(player.songId(), u"0"_s);
+        QVERIFY(!player.sleepEndOfSong());
+    }
 };
 
 QTEST_GUILESS_MAIN(PlayerTest)

@@ -418,6 +418,7 @@ Item {
 
                     Action {
                         text: Player.starred ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                        enabled: !Player.songId.startsWith("radio:")
                         onTriggered: Library.toggleFavorite()
                     }
                     Action {
@@ -427,13 +428,14 @@ Item {
                     }
                     PlaylistSubmenu {
                         kind: "song"
-                        itemId: Player.songId
+                        itemId: Player.songId.startsWith("radio:") ? "" : Player.songId
                         suggestion: Player.title
                     }
                     Action {
                         text: bar.panel === "lyrics" ? qsTr("Hide Lyrics") : qsTr("Show Lyrics")
                         onTriggered: bar.togglePanel("lyrics")
                     }
+                    SleepTimerMenu {}
 
                     MenuDivider {}
 
@@ -452,6 +454,7 @@ Item {
 
                     Action {
                         text: qsTr("Get Info")
+                        enabled: !Player.songId.startsWith("radio:")
                         onTriggered: Navigation.info("song", Player.songId)
                     }
                     Action {

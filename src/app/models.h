@@ -226,6 +226,20 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 };
 
+class RadioStationModel : public ListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Radio stations come from Library.radioStations")
+    LEGATO_LIST_MODEL_ROWS(RadioStation)
+
+public:
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, StreamUrlRole, HomePageUrlRole };
+
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+};
+
 // The current song's lyrics (Player.lyrics): a row per line, with its time (seconds, -1 when not
 // synced) and lyric (its text).
 class LyricsModel : public QAbstractListModel

@@ -132,8 +132,8 @@ QtObject {
     readonly property int normalMs: 260
     // The side panel sliding in or out, with the content following it.
     readonly property int panelMs: 320
-    // One full drift cycle of generated covers.
-    readonly property int driftMs: 14000
+    // One full drift cycle of generated covers at speed 1.0.
+    readonly property int driftMs: 9000
 
     // A server's status dot (Session.servers): answers, does not, not known.
     function statusColor(status) {

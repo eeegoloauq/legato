@@ -21,6 +21,8 @@
 
 #ifdef Q_OS_LINUX
 #include "mpris.h"
+#elif defined(Q_OS_WIN)
+#include "smtc.h"
 #endif
 
 Q_IMPORT_QML_PLUGIN(LegatoPlugin)
@@ -146,6 +148,10 @@ int main(int argc, char *argv[])
             window->requestActivate();
         });
     }
+#elif defined(Q_OS_WIN)
+    // Destroyed before the engine, which owns the player.
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    auto smtc = std::make_unique<legato::Smtc>(player, library->covers(), window);
 #endif
 
     const int code = app.exec();

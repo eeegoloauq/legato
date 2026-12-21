@@ -398,6 +398,53 @@ private slots:
         client.lyrics(u"so-1"_s, [&](Lyrics, QString error) { lyricsError = std::move(error); });
         QTRY_COMPARE(lyricsError, u"server error 70: no"_s);
     }
+
+    void parsesRadioStationsStrictly()
+    {
+        const QByteArray payload =
+            "{"
+            "\"subsonic-response\": {"
+            "\"status\": \"ok\","
+            "\"internetRadioStations\": {"
+            "\"internetRadioStation\": ["
+            "{\"id\": \"r1\", \"name\": \" Groove Salad \", "
+            "\"streamUrl\": \"https://ice1.example.org/stream\", "
+            "\"homePageUrl\": \"https://example.org\"},"
+            "{\"id\": \"r2\", \"name\": \"Bad File\", "
+            "\"streamUrl\": \"file:///etc/passwd\", "
+            "\"homePageUrl\": \"https://example.org\"},"
+            "{\"id\": \"r3\", \"name\": \"Bad Edl\", "
+            "\"streamUrl\": \"edl://%10%http://x\", "
+            "\"homePageUrl\": \"javascript:alert(1)\"},"
+            "{\"id\": \"r4\", \"name\": \"HTTP OK, bad home\", "
+            "\"streamUrl\": \"http://stream.example.org:8000/live.mp3\", "
+            "\"homePageUrl\": \"javascript:alert(1)\"}"
+            "]}}}";
+        const ApiResult result = subsonic::parseEnvelope(payload);
+        QVERIFY(result.ok());
+        const QList<RadioStation> stations = subsonic::parseRadioStations(result.body);
+        QCOMPARE(stations.size(), 2);
+        QCOMPARE(stations[0].id, u"r1"_s);
+        QCOMPARE(stations[0].name, u"Groove Salad"_s);
+        QCOMPARE(stations[0].streamUrl, u"https://ice1.example.org/stream"_s);
+        QCOMPARE(stations[0].homePageUrl, u"https://example.org"_s);
+        QCOMPARE(stations[1].id, u"r4"_s);
+        QVERIFY(stations[1].homePageUrl.isEmpty());
+        QVERIFY(subsonic::isRadioId(u"radio:r1"_s));
+        QVERIFY(!subsonic::isRadioId(u"so-1"_s));
+    }
+
+    void parsesSongBpm()
+    {
+        const ApiResult result = subsonic::parseEnvelope(R"({
+            "subsonic-response": {
+                "status": "ok",
+                "song": { "id": "s1", "title": "Pulse", "bpm": 124 }
+            }
+        })");
+        QVERIFY(result.ok());
+        QCOMPARE(subsonic::parseSong(result.body).bpm, 124);
+    }
 };
 
 QTEST_GUILESS_MAIN(SubsonicTest)

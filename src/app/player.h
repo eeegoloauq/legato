@@ -56,6 +56,7 @@ class Player : public QObject
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY songChanged)
+    Q_PROPERTY(int bpm READ bpm NOTIFY songChanged)
     Q_PROPERTY(bool canSeek READ canSeek NOTIFY canSeekChanged)
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool shuffle READ shuffle NOTIFY shuffleChanged)
@@ -91,6 +92,8 @@ class Player : public QObject
     Q_PROPERTY(QVariantList palette READ palette NOTIFY paletteChanged)
     Q_PROPERTY(QColor accentLight READ accentLight NOTIFY paletteChanged)
     Q_PROPERTY(QColor accentDark READ accentDark NOTIFY paletteChanged)
+    Q_PROPERTY(int sleepRemaining READ sleepRemaining NOTIFY sleepChanged)
+    Q_PROPERTY(bool sleepEndOfSong READ sleepEndOfSong NOTIFY sleepChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
 public:
@@ -138,6 +141,7 @@ public:
     bool playing() const { return m_playing; }
     double position() const { return m_position; }
     double duration() const;
+    int bpm() const { return song().bpm; }
     bool canSeek() const;
     int volume() const { return m_volume; }
     void setVolume(int volume);
@@ -165,6 +169,8 @@ public:
     QVariantList palette() const { return m_palette; }
     QColor accentLight() const { return m_accentLight; }
     QColor accentDark() const { return m_accentDark; }
+    int sleepRemaining() const { return m_sleepRemaining; }
+    bool sleepEndOfSong() const { return m_sleepEndOfSong; }
     QString error() const { return m_error; }
 
     Q_INVOKABLE void togglePause();
@@ -181,6 +187,10 @@ public:
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void removeAt(int index);
     Q_INVOKABLE void clearUpNext();
+    // Sleep timer: pauses after `minutes` with a short fade-out, or at the end of the current song.
+    Q_INVOKABLE void setSleepTimer(int minutes);
+    Q_INVOKABLE void setSleepEndOfSong();
+    Q_INVOKABLE void cancelSleepTimer();
 
 signals:
     void songChanged();
@@ -197,6 +207,7 @@ signals:
     void lyricsChanged();
     void lyricsLineChanged();
     void paletteChanged();
+    void sleepChanged();
     void errorChanged();
     // The position jumped: a seek, or the song starting over on repeat. Not sent for a new song.
     void seeked();
@@ -269,6 +280,8 @@ private:
     void updatePlaying();
     void loadPalette();
     void syncUpNext();
+    void updateSleep();
+    void applySleepGain(double gain);
     void setError(const QString &error);
 
     // The context of a deck's wakeup callback.
@@ -328,6 +341,11 @@ private:
     QVariantList m_palette;
     QColor m_accentLight;
     QColor m_accentDark;
+    QTimer m_sleepTimer;
+    qint64 m_sleepDeadlineMs = 0;
+    int m_sleepRemaining = 0;
+    bool m_sleepEndOfSong = false;
+    double m_sleepGain = 1.0;
     QString m_error;
 };
 

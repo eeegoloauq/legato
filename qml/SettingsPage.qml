@@ -255,6 +255,7 @@ ContentPage {
                         { page: "albums", label: qsTr("Albums") },
                         { page: "songs", label: qsTr("Songs") },
                         { page: "favorites", label: qsTr("Favorites") },
+                        { page: "radio", label: qsTr("Radio") },
                         { page: "playlists", label: qsTr("Playlists"), detail: qsTr("All Playlists and each playlist") }
                     ]
 

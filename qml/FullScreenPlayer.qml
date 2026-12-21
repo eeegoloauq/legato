@@ -79,6 +79,9 @@ Rectangle {
         shadow: false
         colors: [root.color1, root.color2, root.color3]
         live: true
+        speed: Player.playing
+               ? (Player.bpm > 0 ? Math.max(0.55, Math.min(2.2, Player.bpm / 95.0)) : 1.0)
+               : 0.35
         opacity: 0.85
     }
 
@@ -235,9 +238,10 @@ Rectangle {
                         }
                         PlaylistSubmenu {
                             kind: "song"
-                            itemId: Player.songId
+                            itemId: Player.songId.startsWith("radio:") ? "" : Player.songId
                             suggestion: Player.title
                         }
+                        SleepTimerMenu {}
 
                         MenuDivider {}
 
@@ -256,6 +260,7 @@ Rectangle {
 
                         Action {
                             text: qsTr("Get Info")
+                            enabled: !Player.songId.startsWith("radio:")
                             onTriggered: Navigation.info("song", Player.songId)
                         }
                         Action {

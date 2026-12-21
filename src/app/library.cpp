@@ -116,6 +116,10 @@ void Library::setServer(const Credentials &credentials)
     if (m_player)
         m_player->setAnalysisDirectory(configured() ? mixRoot() + m_client->cacheKey() : QString());
     m_playlists.set({});
+    m_radioStations.set({});
+    m_radioLoading = false;
+    m_radioError.clear();
+    emit radioChanged();
     // They belong to the previous server's songs.
     m_unsent.clear();
     m_scrobbles.start({}, 0);
@@ -337,10 +341,15 @@ void Library::setPlayer(Player *player)
     connect(player, &Player::songChanged, this, &Library::loadLyrics);
     connect(this, &Library::starChanged, player, &Player::setStarred);
     connect(player, &Player::songChanged, this, [this] {
-        m_scrobbles.start(m_player->songId(), QDateTime::currentMSecsSinceEpoch());
+        const QString id = m_player->songId();
+        if (subsonic::isRadioId(id)) {
+            m_scrobbles.start({}, 0);
+            return;
+        }
+        m_scrobbles.start(id, QDateTime::currentMSecsSinceEpoch());
         // A restored queue shows its song without playing it.
         if (configured() && m_scrobbling && m_player->songLoaded())
-            m_client->scrobble({{m_player->songId(), 0}}, false, [](const QString &, bool) {});
+            m_client->scrobble({{id, 0}}, false, [](const QString &, bool) {});
     });
     connect(player, &Player::positionChanged, this, &Library::trackListening);
 }
@@ -359,7 +368,7 @@ void Library::setLrclib(bool on)
 void Library::loadLyrics()
 {
     const QString id = m_player->songId();
-    if (id.isEmpty() || !configured())
+    if (id.isEmpty() || !configured() || subsonic::isRadioId(id))
         return;
     const Song song = m_player->song();
     m_client->lyrics(id, [this, song](const Lyrics &lyrics, const QString &) {
@@ -378,7 +387,7 @@ void Library::findLyricsOnline(const Song &song)
 
 void Library::trackListening()
 {
-    if (!configured() || !m_scrobbling)
+    if (!configured() || !m_scrobbling || !m_player || subsonic::isRadioId(m_player->songId()))
         return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     switch (m_scrobbles.advance(m_player->position(), m_player->duration(), now)) {
@@ -517,6 +526,49 @@ void Library::playPlaylist(const QString &playlistId, bool shuffle)
             return reportError(error);
         playSongs(playlist.songs, -1, playlist.playlist.name, shuffle);
     });
+}
+
+void Library::loadRadioStations()
+{
+    if (!configured())
+        return;
+    m_radioLoading = true;
+    m_radioError.clear();
+    emit radioChanged();
+    m_client->radioStations([this, generation = m_generation](QList<RadioStation> stations, const QString &error) {
+        if (generation != m_generation)
+            return;
+        m_radioLoading = false;
+        if (!error.isEmpty()) {
+            m_radioError = error;
+            emit radioChanged();
+            return;
+        }
+        m_radioError.clear();
+        if (stations != m_radioStations.items())
+            m_radioStations.set(std::move(stations));
+        emit radioChanged();
+    });
+}
+
+void Library::playRadio(const QString &stationId)
+{
+    if (!m_player)
+        return;
+    const auto &stations = m_radioStations.items();
+    const auto at = std::find_if(stations.cbegin(), stations.cend(),
+                                 [&stationId](const RadioStation &s) { return s.id == stationId; });
+    if (at == stations.cend())
+        return;
+    const QUrl url(at->streamUrl, QUrl::StrictMode);
+    if (!subsonic::isHttpStreamUrl(url))
+        return reportError(tr("Invalid radio stream address"));
+    Song stream;
+    stream.id = u"radio:"_s + at->id;
+    stream.title = at->name;
+    stream.artist = url.host();
+    stream.album = tr("Internet Radio");
+    m_player->play({stream}, {url}, 0, tr("Radio"));
 }
 
 void Library::shuffleLibrary()

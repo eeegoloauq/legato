@@ -159,7 +159,7 @@ Item {
             }
 
             SectionLabel {
-                visible: ["recent", "artists", "albums", "songs", "favorites"].some(page => Prefs.rowShown(page))
+                visible: ["recent", "artists", "albums", "songs", "favorites", "radio"].some(page => Prefs.rowShown(page))
                 text: qsTr("Library")
             }
             LibraryItem { glyph: "schedule"; text: qsTr("Recently Added"); target: ({ page: "recent" }) }
@@ -167,6 +167,7 @@ Item {
             LibraryItem { glyph: "library_music"; text: qsTr("Albums"); target: ({ page: "albums" }) }
             LibraryItem { glyph: "music_note"; text: qsTr("Songs"); target: ({ page: "songs" }) }
             LibraryItem { glyph: "star"; text: qsTr("Favorites"); target: ({ page: "favorites" }) }
+            LibraryItem { glyph: "radio"; text: qsTr("Radio"); target: ({ page: "radio" }) }
 
             SectionLabel { visible: Prefs.rowShown("playlists"); text: qsTr("Playlists") }
             LibraryItem { glyph: "grid_view"; text: qsTr("All Playlists"); target: ({ page: "playlists" }) }

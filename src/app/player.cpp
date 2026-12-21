@@ -8,6 +8,7 @@
 #include "mpvoptions.h"
 #include "palette.h"
 
+#include <QDateTime>
 #include <QLoggingCategory>
 #include <QPointer>
 
@@ -37,6 +38,10 @@ constexpr double PreloadSeconds = 10;
 // How long before the end of a song Automatic crossfade measures the change: time for a slow server,
 // and late enough that a song skipped early was not fetched for nothing.
 constexpr double AnalyzeSeconds = 60;
+// Fade-out length at the end of a timed sleep timer.
+constexpr double SleepFadeSeconds = 10;
+constexpr int SleepTickMs = 500;
+constexpr int SleepFadeTickMs = 50;
 
 // Each measured change, for tuning by ear: QT_LOGGING_RULES="legato.automix=false" hides them.
 Q_LOGGING_CATEGORY(lcAutomix, "legato.automix", QtInfoMsg)
@@ -57,6 +62,8 @@ Player::Player(QObject *parent)
     m_fadeTimer.setInterval(FadeStepMs);
     m_fadeTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_fadeTimer, &QTimer::timeout, this, &Player::fadeStep);
+    m_sleepTimer.setTimerType(Qt::CoarseTimer);
+    connect(&m_sleepTimer, &QTimer::timeout, this, &Player::updateSleep);
     if (!createDeck(m_decks[0], 0) || !createDeck(m_decks[1], 1)) {
         for (Deck &deck : m_decks) {
             if (deck.mpv) {
@@ -150,7 +157,7 @@ void Player::command(Deck &deck, std::initializer_list<const char *> args)
 
 void Player::applyVolume(Deck &deck)
 {
-    const QByteArray volume = QByteArray::number(crossfade::mpvVolume(m_volume, deck.gain), 'f', 3);
+    const QByteArray volume = QByteArray::number(crossfade::mpvVolume(m_volume, deck.gain * m_sleepGain), 'f', 3);
     command(deck, {"set", "volume", volume.constData()});
 }
 
@@ -280,10 +287,12 @@ void Player::updateNext(bool force)
         return;
     Deck &deck = active();
     const int following = m_queue.following(m_repeat == 1);
-    // One song on repeat all follows itself; mpv loops the file instead, as for repeat one.
-    const bool loopFile = m_repeat == 2 || (m_repeat == 1 && following == m_queue.position());
+    // Sleep at end of song: play the current track to completion without looping or queuing the next.
+    const bool loopFile = !m_sleepEndOfSong
+        && (m_repeat == 2 || (m_repeat == 1 && following == m_queue.position()));
     command(deck, {"set", "loop-file", loopFile ? "inf" : "no"});
-    const QByteArray url = following >= 0 && !loopFile ? m_queue.at(following).url.toEncoded() : QByteArray();
+    const QByteArray url = !m_sleepEndOfSong && following >= 0 && !loopFile
+        ? m_queue.at(following).url.toEncoded() : QByteArray();
     const bool fade = !url.isEmpty() && m_crossfade > 0
         && duration() > 0 && m_queue.at(following).song.duration > 0
         && !(m_keepAlbumsGapless && crossfade::albumContinues(song(), m_queue.at(following).song));
@@ -658,6 +667,12 @@ void Player::onProperty(int index, const mpv_event_property &property)
         updateNext(true);
         announceSong();
     } else if (name == "idle-active" && flag() && hasSong() && !m_ended) {
+        if (m_sleepEndOfSong) {
+            m_sleepEndOfSong = false;
+            emit sleepChanged();
+            endQueue();
+            return;
+        }
         // After a song that played (one that failed stops the queue, as without crossfade).
         if (m_fadeNext && !m_fading && !deck.failed) {
             const Deck &next = other();
@@ -989,6 +1004,100 @@ void Player::clearUpNext()
     emit queueChanged();
     if (hasSong() && !m_ended)
         updateNext(false);
+}
+
+void Player::setSleepTimer(int minutes)
+{
+    if (minutes <= 0) {
+        cancelSleepTimer();
+        return;
+    }
+    const bool wasEndOfSong = m_sleepEndOfSong;
+    m_sleepEndOfSong = false;
+    m_sleepDeadlineMs = QDateTime::currentMSecsSinceEpoch() + qint64(minutes) * 60 * 1000;
+    m_sleepRemaining = minutes * 60;
+    applySleepGain(1.0);
+    m_sleepTimer.setInterval(SleepTickMs);
+    m_sleepTimer.setTimerType(Qt::CoarseTimer);
+    m_sleepTimer.start();
+    emit sleepChanged();
+    if (wasEndOfSong && hasSong() && !m_ended)
+        updateNext(false);
+}
+
+void Player::setSleepEndOfSong()
+{
+    const bool hadTimer = m_sleepDeadlineMs > 0;
+    m_sleepTimer.stop();
+    m_sleepDeadlineMs = 0;
+    m_sleepRemaining = 0;
+    applySleepGain(1.0);
+    if (!m_sleepEndOfSong || hadTimer) {
+        m_sleepEndOfSong = true;
+        emit sleepChanged();
+    }
+    if (hasSong() && !m_ended)
+        updateNext(false);
+}
+
+void Player::cancelSleepTimer()
+{
+    const bool active = m_sleepDeadlineMs > 0 || m_sleepRemaining > 0 || m_sleepEndOfSong;
+    const bool wasEndOfSong = m_sleepEndOfSong;
+    m_sleepTimer.stop();
+    m_sleepDeadlineMs = 0;
+    m_sleepRemaining = 0;
+    m_sleepEndOfSong = false;
+    applySleepGain(1.0);
+    if (active)
+        emit sleepChanged();
+    if (wasEndOfSong && hasSong() && !m_ended)
+        updateNext(false);
+}
+
+void Player::applySleepGain(double gain)
+{
+    const double clamped = std::clamp(gain, 0.0, 1.0);
+    if (std::abs(clamped - m_sleepGain) < 0.002)
+        return;
+    m_sleepGain = clamped;
+    applyVolume(active());
+    if (m_fading)
+        applyVolume(other());
+}
+
+void Player::updateSleep()
+{
+    if (m_sleepDeadlineMs <= 0) {
+        m_sleepTimer.stop();
+        return;
+    }
+    const qint64 leftMs = m_sleepDeadlineMs - QDateTime::currentMSecsSinceEpoch();
+    if (leftMs <= 0) {
+        m_sleepTimer.stop();
+        m_sleepDeadlineMs = 0;
+        m_sleepRemaining = 0;
+        if (m_playing)
+            setPaused(true);
+        applySleepGain(1.0);
+        emit sleepChanged();
+        return;
+    }
+    const double leftSec = leftMs / 1000.0;
+    if (leftSec <= SleepFadeSeconds) {
+        if (m_sleepTimer.interval() != SleepFadeTickMs) {
+            m_sleepTimer.setInterval(SleepFadeTickMs);
+            m_sleepTimer.setTimerType(Qt::PreciseTimer);
+        }
+        applySleepGain(leftSec / SleepFadeSeconds);
+    } else {
+        applySleepGain(1.0);
+    }
+    const int whole = int((leftMs + 999) / 1000);
+    if (whole != m_sleepRemaining) {
+        m_sleepRemaining = whole;
+        emit sleepChanged();
+    }
 }
 
 void Player::setError(const QString &error)

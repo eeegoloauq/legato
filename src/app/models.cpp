@@ -260,6 +260,30 @@ QHash<int, QByteArray> PlaylistModel::roleNames() const
             {EditableRole, "editable"}};
 }
 
+QVariant RadioStationModel::data(const QModelIndex &index, int role) const
+{
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid))
+        return {};
+    const RadioStation &station = at(index.row());
+    switch (role) {
+    case IdRole:
+        return station.id;
+    case NameRole:
+        return station.name;
+    case StreamUrlRole:
+        return station.streamUrl;
+    case HomePageUrlRole:
+        return station.homePageUrl;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> RadioStationModel::roleNames() const
+{
+    return {{IdRole, "stationId"}, {NameRole, "name"}, {StreamUrlRole, "streamUrl"},
+            {HomePageUrlRole, "homePageUrl"}};
+}
+
 // SongFilter
 
 SongFilter::SongFilter(QObject *parent)

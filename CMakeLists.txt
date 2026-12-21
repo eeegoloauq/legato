@@ -102,6 +102,7 @@ qt_add_qml_module(legato
     qml/PushButton.qml
     qml/QualityBadge.qml
     qml/QueueRow.qml
+    qml/RadioPage.qml
     qml/ResizeEdges.qml
     qml/RoundedImage.qml
     qml/Scroller.qml
@@ -113,6 +114,7 @@ qt_add_qml_module(legato
     qml/Sidebar.qml
     qml/SidebarItem.qml
     qml/SignInView.qml
+    qml/SleepTimerMenu.qml
     qml/SongListView.qml
     qml/SongByline.qml
     qml/SongMenu.qml
@@ -202,6 +204,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(legato PUBLIC Qt6::DBus)
   # MPRIS goes over the session bus (docs/architecture.md, "Desktop integration").
   target_sources(legato PRIVATE src/app/mpris.h src/app/mpris.cpp)
+elseif(WIN32)
+  # SystemMediaTransportControls on Windows (docs/architecture.md, "Desktop integration").
+  target_sources(legato PRIVATE src/app/smtc.h src/app/smtc.cpp)
+  target_link_libraries(legato PRIVATE runtimeobject shcore ole32)
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(legato PRIVATE -Wall -Wextra -Wpedantic)

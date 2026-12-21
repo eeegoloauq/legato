@@ -72,6 +72,11 @@ void QueueSync::save()
     m_saving = true;
 
     const PlayQueue &queue = m_player->queue();
+    // Internet radio streams use synthetic ids and should not overwrite the server's saved song queue.
+    if (queue.current() && subsonic::isRadioId(queue.current()->song.id)) {
+        m_saving = false;
+        return;
+    }
     const int position = queue.position();
     // Without a POST form a long queue keeps the current song and what follows it.
     int first = 0;

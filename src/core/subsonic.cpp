@@ -231,6 +231,7 @@ QList<Song> parseSongs(const QJsonValue &list, const QString &fallbackCover = {}
         song.coverArt = o.value("coverArt"_L1).toString(fallbackCover);
         song.suffix = o.value("suffix"_L1).toString();
         song.duration = o.value("duration"_L1).toInt();
+        song.bpm = std::max(0, o.value("bpm"_L1).toInt());
         song.bitRate = o.value("bitRate"_L1).toInt();
         song.bitDepth = o.value("bitDepth"_L1).toInt();
         song.samplingRate = o.value("samplingRate"_L1).toInt();
@@ -398,6 +399,37 @@ SearchResult parseSearch(const QJsonObject &body)
 {
     const QJsonObject o = body.value("searchResult3"_L1).toObject();
     return {parseArtistList(o.value("artist"_L1)), parseAlbums(o.value("album"_L1)), parseSongs(o.value("song"_L1))};
+}
+
+QList<RadioStation> parseRadioStations(const QJsonObject &body)
+{
+    QList<RadioStation> stations;
+    const QJsonObject root = body.value("internetRadioStations"_L1).toObject();
+    for (const QJsonValue &value : asList(root.value("internetRadioStation"_L1))) {
+        const QJsonObject o = value.toObject();
+        const QString id = o.value("id"_L1).toString();
+        const QString name = o.value("name"_L1).toString().trimmed();
+        const QString rawUrl = o.value("streamUrl"_L1).toString().trimmed();
+        const QUrl streamUrl(rawUrl, QUrl::StrictMode);
+        if (id.isEmpty() || name.isEmpty() || !isHttpStreamUrl(streamUrl))
+            continue;
+        QString home = o.value("homePageUrl"_L1).toString().trimmed();
+        if (!home.isEmpty() && !isHttpStreamUrl(QUrl(home, QUrl::StrictMode)))
+            home.clear();
+        stations.append({id, name, streamUrl.toString(QUrl::FullyEncoded), home});
+    }
+    return stations;
+}
+
+bool isRadioId(const QString &id)
+{
+    return id.startsWith("radio:"_L1);
+}
+
+bool isHttpStreamUrl(const QUrl &url)
+{
+    const QString scheme = url.scheme().toLower();
+    return url.isValid() && (scheme == "http"_L1 || scheme == "https"_L1) && !url.host().isEmpty();
 }
 
 int parseSongCount(const QJsonObject &body)
@@ -682,6 +714,11 @@ void SubsonicClient::playlists(Done<QList<Playlist>> done)
 void SubsonicClient::playlist(const QString &id, Done<PlaylistWithSongs> done)
 {
     fetch(u"getPlaylist"_s, QUrlQuery{{u"id"_s, id}}, &subsonic::parsePlaylist, std::move(done));
+}
+
+void SubsonicClient::radioStations(Done<QList<RadioStation>> done)
+{
+    fetch(u"getInternetRadioStations"_s, {}, &subsonic::parseRadioStations, std::move(done));
 }
 
 void SubsonicClient::searchSongs(const QString &query, int size, int offset, Done<QList<Song>> done)

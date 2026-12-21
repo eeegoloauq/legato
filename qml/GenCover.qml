@@ -11,6 +11,8 @@ Item {
     property list<color> colors: ["#5a52d6", "#ff7eb3", "#ffb86b"]
     property bool live: false
     property bool active: true
+    // Multiplier on the drift speed (e.g. scaled by BPM in the full-screen player).
+    property real speed: 1.0
     property real radius: Theme.radiusCard
     property bool shadow: true
 
@@ -39,13 +41,13 @@ Item {
         anchors.fill: parent
         fragmentShader: "qrc:/qt/qml/Legato/shaders/blobs.frag.qsb"
 
-        NumberAnimation on phase {
-            from: 0
-            to: 2 * Math.PI
-            duration: Theme.driftMs
-            loops: Animation.Infinite
-            // Stopped rather than paused: a paused animation still ticks.
-            running: root.live && root.active && root.visible && Theme.animationsOn
+        FrameAnimation {
+            // Stopped when not visible or with reduced motion: costs nothing unseen.
+            running: root.live && root.active && root.visible && Theme.animationsOn && root.speed > 0
+            onTriggered: {
+                const step = Math.min(frameTime, 0.1) * (2 * Math.PI / (Theme.driftMs / 1000.0)) * root.speed
+                blobs.phase = (blobs.phase + step) % (2 * Math.PI)
+            }
         }
     }
 
