@@ -25,16 +25,6 @@ namespace legato {
 
 namespace {
 
-struct TimeSpan
-{
-    INT64 duration; // in 100 ns
-};
-
-struct Token
-{
-    INT64 value;
-};
-
 constexpr GUID IID_Interop{0xddb0472d, 0xc911, 0x4a1f, {0x86, 0xd9, 0xdc, 0x3d, 0x71, 0xa9, 0x5f, 0x5a}};
 constexpr GUID IID_Controls{0x99fa3ff4, 0x1742, 0x42a6, {0x90, 0x2e, 0x08, 0x7d, 0x41, 0xf9, 0x65, 0xec}};
 constexpr GUID IID_Controls2{0xea98d2f6, 0x7f3c, 0x4af2, {0xa5, 0x86, 0x72, 0x88, 0x98, 0x08, 0xef, 0xb1}};
@@ -70,6 +60,16 @@ constexpr int MusicType = 1;
 // Not in the anonymous namespace: with internal linkage GCC assumes no class can implement these
 // pure virtual methods, devirtualizes calls to __cxa_pure_virtual and MinGW's PE linker turns the
 // unresolved call into 0x100000000, which crashes on startup.
+
+struct TimeSpan
+{
+    INT64 duration; // in 100 ns
+};
+
+struct Token
+{
+    INT64 value;
+};
 
 struct IInterop : IInspectable
 {
