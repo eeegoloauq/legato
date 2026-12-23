@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import Legato
 
 // Get info (docs/design.md, "Get info"): a card over the dimmed window with a song's or an album's
@@ -40,6 +39,23 @@ Popup {
         }
     }
 
+    // Opened from a menu, the card is often up before the menu has finished closing, and the menu
+    // then hands the focus back to the page under it, where Esc does nothing. A modal card keeps it.
+    property bool holdFocus: false
+
+    onAboutToShow: holdFocus = true
+    onAboutToHide: holdFocus = false
+
+    Connections {
+        target: card.parent ? card.parent.Window.window : null
+        enabled: card.holdFocus
+
+        function onActiveFocusItemChanged() {
+            if (!card.activeFocus)
+                card.forceActiveFocus()
+        }
+    }
+
     Overlay.modal: Rectangle {
         color: Theme.dark ? Qt.rgba(0, 0, 0, 0.4) : Qt.rgba(0, 0, 0, 0.18)
     }
@@ -55,7 +71,7 @@ Popup {
     }
 
     background: Item {
-        RectangularShadow {
+        Shadow {
             anchors.fill: parent
             visible: Theme.shadowsOn
             radius: Theme.radiusCard

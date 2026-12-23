@@ -55,7 +55,9 @@ class Player : public QObject
     Q_PROPERTY(bool starred READ starred NOTIFY starredChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
-    Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(double duration READ duration NOTIFY songChanged)
+    Q_PROPERTY(int bpm READ bpm NOTIFY songChanged)
+    Q_PROPERTY(bool canSeek READ canSeek NOTIFY canSeekChanged)
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool shuffle READ shuffle NOTIFY shuffleChanged)
     // 0 off, 1 all, 2 this song
@@ -78,15 +80,20 @@ class Player : public QObject
     Q_PROPERTY(int queueIndex READ queueIndex NOTIFY queueChanged)
     // The album or playlist the queue came from.
     Q_PROPERTY(QString playingFrom READ playingFrom NOTIFY queueChanged)
-    // The current song's lyrics as maps of time (seconds, -1 when unsynced) and text.
-    Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY lyricsChanged)
+    // The current song's lyrics.
+    Q_PROPERTY(legato::LyricsModel *lyrics READ lyrics CONSTANT)
     Q_PROPERTY(bool lyricsSynced READ lyricsSynced NOTIFY lyricsChanged)
+    // The line being sung, a little ahead of the position so it lights up with the voice; -1 before
+    // the first and for lyrics that are not synced. Changes only with the line.
+    Q_PROPERTY(int lyricsLine READ lyricsLine NOTIFY lyricsLineChanged)
     // True until the server has answered for the current song.
     Q_PROPERTY(bool lyricsLoading READ lyricsLoading NOTIFY lyricsChanged)
     // Three colors from the cover, most prominent first; empty without a song.
     Q_PROPERTY(QVariantList palette READ palette NOTIFY paletteChanged)
     Q_PROPERTY(QColor accentLight READ accentLight NOTIFY paletteChanged)
     Q_PROPERTY(QColor accentDark READ accentDark NOTIFY paletteChanged)
+    Q_PROPERTY(int sleepRemaining READ sleepRemaining NOTIFY sleepChanged)
+    Q_PROPERTY(bool sleepEndOfSong READ sleepEndOfSong NOTIFY sleepChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
 public:
@@ -133,7 +140,9 @@ public:
     bool starred() const { return song().starred; }
     bool playing() const { return m_playing; }
     double position() const { return m_position; }
-    double duration() const { return m_duration; }
+    double duration() const;
+    int bpm() const { return song().bpm; }
+    bool canSeek() const;
     int volume() const { return m_volume; }
     void setVolume(int volume);
     bool shuffle() const { return m_shuffle; }
@@ -153,12 +162,15 @@ public:
     const Song &song() const;
     int queueIndex() const { return m_queue.position(); }
     QString playingFrom() const { return m_from; }
-    QVariantList lyrics() const { return m_lyrics; }
+    LyricsModel *lyrics() { return &m_lyrics; }
+    int lyricsLine() const { return m_lyricsLine; }
     bool lyricsSynced() const { return m_lyricsSynced; }
     bool lyricsLoading() const { return hasSong() && m_lyricsFor != songId(); }
     QVariantList palette() const { return m_palette; }
     QColor accentLight() const { return m_accentLight; }
     QColor accentDark() const { return m_accentDark; }
+    int sleepRemaining() const { return m_sleepRemaining; }
+    bool sleepEndOfSong() const { return m_sleepEndOfSong; }
     QString error() const { return m_error; }
 
     Q_INVOKABLE void togglePause();
@@ -175,13 +187,17 @@ public:
     Q_INVOKABLE void playAt(int index);
     Q_INVOKABLE void removeAt(int index);
     Q_INVOKABLE void clearUpNext();
+    // Sleep timer: pauses after `minutes` with a short fade-out, or at the end of the current song.
+    Q_INVOKABLE void setSleepTimer(int minutes);
+    Q_INVOKABLE void setSleepEndOfSong();
+    Q_INVOKABLE void cancelSleepTimer();
 
 signals:
     void songChanged();
     void starredChanged();
     void playingChanged();
     void positionChanged();
-    void durationChanged();
+    void canSeekChanged();
     void volumeChanged();
     void shuffleChanged();
     void repeatChanged();
@@ -189,7 +205,9 @@ signals:
     void mixingChanged();
     void queueChanged();
     void lyricsChanged();
+    void lyricsLineChanged();
     void paletteChanged();
+    void sleepChanged();
     void errorChanged();
     // The position jumped: a seek, or the song starting over on repeat. Not sent for a new song.
     void seeked();
@@ -213,8 +231,9 @@ private:
         // sends the next value whatever it is.
         double bassCut = 0;
         double sentBassCut = 0;
-        // What mpv reports for its song; 0 until known.
-        double duration = 0;
+        // mpv reports cache-only seeking separately from full seeking.
+        bool seekable = false;
+        bool partiallySeekable = false;
     };
 
     bool createDeck(Deck &deck, int index);
@@ -261,6 +280,8 @@ private:
     void updatePlaying();
     void loadPalette();
     void syncUpNext();
+    void updateSleep();
+    void applySleepGain(double gain);
     void setError(const QString &error);
 
     // The context of a deck's wakeup callback.
@@ -298,7 +319,6 @@ private:
     bool m_paused = true;
     bool m_playing = false;
     double m_position = 0;
-    double m_duration = 0;
     int m_volume = 100;
     bool m_shuffle = false;
     int m_repeat = 0;
@@ -311,13 +331,21 @@ private:
     QByteArray m_planFor;
     std::optional<crossfade::Plan> m_autoPlan;
     bool m_keepAlbumsGapless = true;
-    QVariantList m_lyrics;
+    void updateLyricsLine();
+
+    LyricsModel m_lyrics;
+    int m_lyricsLine = -1;
     bool m_lyricsSynced = false;
     QString m_lyricsFor;
     QString m_paletteCover;
     QVariantList m_palette;
     QColor m_accentLight;
     QColor m_accentDark;
+    QTimer m_sleepTimer;
+    qint64 m_sleepDeadlineMs = 0;
+    int m_sleepRemaining = 0;
+    bool m_sleepEndOfSong = false;
+    double m_sleepGain = 1.0;
     QString m_error;
 };
 

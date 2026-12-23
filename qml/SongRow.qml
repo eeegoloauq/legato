@@ -27,6 +27,7 @@ Item {
     required property int track
     required property int discHeader
     required property bool starred
+    required property int playCount
 
     property SongModel songs
     // The row in `songs`, which differs from `index` while a find filters the list.
@@ -34,6 +35,7 @@ Item {
     property string mode: "list"
     // An album's artist: an album row names the song's artists only when they differ.
     property string albumArtist
+    property string playlistId
     property bool selected: false
     readonly property bool playing: Player.songId === songId
     readonly property bool showsArtist: mode === "list" || (artist !== albumArtist && artist !== "")
@@ -123,11 +125,20 @@ Item {
                 font.features: { "tnum": 1 }
             }
 
-            LevelMeter {
+            Loader {
                 anchors.right: parent.right
                 anchors.rightMargin: 4
                 anchors.verticalCenter: parent.verticalCenter
-                visible: songRow.playing && !hover.hovered
+                active: songRow.playing
+                visible: !hover.hovered
+
+                sourceComponent: LevelMeter {
+                    // A row in the view's cache buffer is visible to Qt: the meter rests while the
+                    // row is scrolled out of sight. Only the playing row follows the scrolling.
+                    running: Player.playing && visible && (!songRow.ListView.view
+                        || (songRow.y + songRow.height > songRow.ListView.view.contentY
+                            && songRow.y < songRow.ListView.view.contentY + songRow.ListView.view.height))
+                }
             }
 
             ToolButton {
@@ -166,7 +177,7 @@ Item {
         Column {
             anchors.left: cover.right
             anchors.leftMargin: cover.visible ? 12 : 14
-            anchors.right: albumColumn.visible ? albumColumn.left : time.left
+            anchors.right: albumColumn.visible ? albumColumn.left : plays.visible ? plays.left : time.left
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             spacing: 1
@@ -217,6 +228,41 @@ Item {
             }
         }
 
+        // How often the listener played the song, from the server's count of scrobbles: on an
+        // album's page, as streaming apps show plays there. Nothing for a song never played.
+        Row {
+            id: plays
+
+            anchors.right: time.left
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            visible: songRow.mode === "album" && songRow.playCount > 0
+            spacing: 3
+
+            Glyph {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "play_arrow"
+                size: 12
+                color: Theme.text3
+            }
+
+            Text {
+                text: songRow.playCount.toLocaleString(Qt.locale(), "f", 0)
+                color: Theme.text3
+                font.pixelSize: Theme.fsSmall
+                font.features: { "tnum": 1 }
+            }
+
+            HoverHandler {
+                id: playsHover
+            }
+
+            ToolTip.text: qsTr("Played %n time(s)", "", songRow.playCount)
+            ToolTip.visible: playsHover.hovered
+            // On every row: no tooltip flashing past as the pointer crosses the list.
+            ToolTip.delay: 600
+        }
+
         Text {
             id: time
 
@@ -225,7 +271,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 44
             horizontalAlignment: Text.AlignRight
-            text: Math.floor(songRow.duration / 60) + ":" + String(songRow.duration % 60).padStart(2, "0")
+            text: songRow.duration <= 0 ? "—" : Math.floor(songRow.duration / 60) + ":" + String(songRow.duration % 60).padStart(2, "0")
             color: Theme.text2
             font.pixelSize: Theme.fsSmall
             font.features: { "tnum": 1 }
@@ -257,6 +303,7 @@ Item {
         sourceComponent: SongMenu {
             songs: songRow.songs
             row: songRow.row
+            playlistId: songRow.playlistId
             songId: songRow.songId
             songTitle: songRow.title
             artist: songRow.artist

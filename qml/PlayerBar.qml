@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import QtQuick.Layouts
 import Legato
 
@@ -31,7 +30,7 @@ Item {
 
     implicitHeight: Theme.barHeight
 
-    RectangularShadow {
+    Shadow {
         anchors.fill: parent
         visible: Theme.shadowsOn
         radius: Theme.radiusBar
@@ -300,7 +299,7 @@ Item {
             height: 36
             visible: Player.hasSong
 
-            RectangularShadow {
+            Shadow {
                 anchors.fill: parent
                 visible: Theme.shadowsOn && Player.hasSong
                 radius: 6
@@ -330,7 +329,6 @@ Item {
 
             ToolTip.text: qsTr("Full-screen player")
             ToolTip.visible: artHover.hovered
-            ToolTip.delay: 600
         }
 
         // The quality badge and "…", at the right end over the line.
@@ -420,6 +418,7 @@ Item {
 
                     Action {
                         text: Player.starred ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                        enabled: !Player.songId.startsWith("radio:")
                         onTriggered: Library.toggleFavorite()
                     }
                     Action {
@@ -427,10 +426,16 @@ Item {
                         enabled: Player.artists.length > 0
                         onTriggered: Library.instantMixFromPlaying()
                     }
+                    PlaylistSubmenu {
+                        kind: "song"
+                        itemId: Player.songId.startsWith("radio:") ? "" : Player.songId
+                        suggestion: Player.title
+                    }
                     Action {
                         text: bar.panel === "lyrics" ? qsTr("Hide Lyrics") : qsTr("Show Lyrics")
                         onTriggered: bar.togglePanel("lyrics")
                     }
+                    SleepTimerMenu {}
 
                     MenuDivider {}
 
@@ -449,6 +454,7 @@ Item {
 
                     Action {
                         text: qsTr("Get Info")
+                        enabled: !Player.songId.startsWith("radio:")
                         onTriggered: Navigation.info("song", Player.songId)
                     }
                     Action {
@@ -477,6 +483,7 @@ Item {
                 width: parent.width
                 y: 0
                 text: Player.title
+                running: Player.playing
                 color: Theme.text
                 font.pixelSize: Theme.fsSmall
                 font.weight: Font.DemiBold
@@ -524,7 +531,8 @@ Item {
 
                 Text {
                     anchors.right: parent.right
-                    text: "-" + bar.clock(Player.duration - (seek.pressed ? seek.value : Player.position))
+                    text: Player.duration > 0
+                        ? "-" + bar.clock(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
                     color: Theme.text2
                     font.pixelSize: Theme.fsTiny
                     font.features: { "tnum": 1 }
@@ -542,6 +550,7 @@ Item {
             anchors.bottomMargin: -4
             height: 12
             visible: Player.hasSong
+            enabled: Player.duration > 0 && Player.canSeek
             from: 0
             to: Math.max(1, Player.duration)
             trackHeight: song.scrubbing ? 5 : 3
@@ -562,7 +571,7 @@ Item {
 
             Binding on value {
                 when: !seek.pressed
-                value: Player.position
+                value: Player.duration > 0 ? Player.position : 0
                 restoreMode: Binding.RestoreNone
             }
         }

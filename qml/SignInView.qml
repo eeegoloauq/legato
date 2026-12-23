@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import Legato
 
 // The sign-in card (docs/design.md, "Sign-in and servers"): the whole window, without the sidebar
@@ -23,21 +22,9 @@ Rectangle {
     Keys.onEscapePressed: Session.cancelSignIn()
 
     // The window has no title bar here either: the background moves it, a double click maximizes it.
-    MouseArea {
+    WindowDragArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
-
-        DragHandler {
-            target: null
-            onActiveChanged: if (active) view.Window.window.startSystemMove()
-        }
-
-        TapHandler {
-            onDoubleTapped: {
-                const window = view.Window.window
-                window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
-            }
-        }
     }
 
     WindowControls {
@@ -97,7 +84,7 @@ Rectangle {
             width: 380
             height: form.implicitHeight + 52
 
-            RectangularShadow {
+            Shadow {
                 anchors.fill: parent
                 visible: Theme.shadowsOn
                 radius: Theme.radiusCard

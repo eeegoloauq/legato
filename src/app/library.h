@@ -6,9 +6,12 @@
 #include "models.h"
 #include "scrobbletracker.h"
 
+#include <QJSValue>
 #include <QObject>
+#include <QSet>
 #include <QtQmlIntegration>
 
+#include <functional>
 #include <optional>
 
 class QNetworkAccessManager;
@@ -29,6 +32,9 @@ class Library : public QObject
     QML_SINGLETON
     Q_PROPERTY(bool configured READ configured NOTIFY serverChanged)
     Q_PROPERTY(legato::PlaylistModel *playlists READ playlists CONSTANT)
+    Q_PROPERTY(legato::RadioStationModel *radioStations READ radioStations CONSTANT)
+    Q_PROPERTY(bool radioLoading READ radioLoading NOTIFY radioChanged)
+    Q_PROPERTY(QString radioError READ radioError NOTIFY radioChanged)
     // Names the server and account, for things kept per server on this computer (pins).
     Q_PROPERTY(QString serverKey READ serverKey NOTIFY serverChanged)
     // Off: the server hears nothing of what plays, neither "now playing" nor counted listens.
@@ -48,6 +54,9 @@ public:
     bool lrclib() const { return m_lrclib; }
     void setLrclib(bool on);
     PlaylistModel *playlists() { return &m_playlists; }
+    RadioStationModel *radioStations() { return &m_radioStations; }
+    bool radioLoading() const { return m_radioLoading; }
+    QString radioError() const { return m_radioError; }
     SubsonicClient *client() const { return m_client; }
     CoverStore *covers() const { return m_covers; }
     // Also fetches the lyrics of each song the player starts, and keeps its queue on the server.
@@ -72,6 +81,20 @@ public:
     Q_INVOKABLE void queueAlbum(const QString &albumId, bool next);
     Q_INVOKABLE void playPlaylist(const QString &playlistId, bool shuffle = false);
     Q_INVOKABLE void loadPlaylists();
+    Q_INVOKABLE void loadRadioStations();
+    Q_INVOKABLE void playRadio(const QString &stationId);
+    // Playlists (docs/design.md, "Playlists"). `kind` and `id` name what is added: a "song" or an
+    // "album" (all its songs), or nothing for an empty new playlist. Each says how it went with
+    // notice() or the player bar's error, and lists that changed reload (playlistChanged).
+    Q_INVOKABLE void loadPlaylistMembership(const QString &kind, const QString &id, QObject *context, QJSValue ready);
+    Q_INVOKABLE void setPlaylistMembership(const QString &playlistId, const QString &kind, const QString &id, bool member);
+    Q_INVOKABLE void newPlaylist(const QString &name, const QString &kind = {}, const QString &id = {});
+    // The song at `index` of the playlist as the server lists it.
+    Q_INVOKABLE void removeFromPlaylist(const QString &playlistId, int index);
+    Q_INVOKABLE void renamePlaylist(const QString &playlistId, const QString &name);
+    Q_INVOKABLE void deletePlaylist(const QString &playlistId);
+    // Whether the user may change the playlist: their own, unless the server says otherwise.
+    bool canEdit(const Playlist &playlist) const;
     // Plays 500 random songs from the whole library (the server picks them).
     Q_INVOKABLE void shuffleLibrary();
     // Instant Mix (docs/design.md, "Instant Mix"): the artist and similar artists, mixed. Always
@@ -93,8 +116,21 @@ signals:
     void lrclibChanged();
     // A song, album or artist was starred or unstarred; every list showing it follows.
     void starChanged(const QString &id, bool starred);
+    // A playlist's songs or name changed.
+    void playlistChanged(const QString &id);
+    void playlistDeleted(const QString &id);
+    void radioChanged();
+    // A short confirmation over the player bar ("Added to Road Trip").
+    void notice(const QString &text);
+    // The server has recorded listens: its recently and most played have changed.
+    void listensSent();
 
 private:
+    // The ids of the songs `kind` and `id` name, or a server error.
+    void songIdsOf(const QString &kind, const QString &id, std::function<void(QStringList, QString)> then);
+    bool beginPlaylistSongUpdate(const QString &id);
+    void updatePlaylistSongs(const QString &id, const QStringList &added, const QList<int> &removed,
+                             const QString &message = {});
     void startMix(const QString &artistId, const QString &artistName, const std::optional<Song> &seed);
     void setStarred(int item, const QString &id, bool starred);
     void reportError(const QString &error);
@@ -113,6 +149,10 @@ private:
     Player *m_player = nullptr;
     QueueSync *m_queueSync = nullptr;
     PlaylistModel m_playlists;
+    RadioStationModel m_radioStations;
+    bool m_radioLoading = false;
+    QString m_radioError;
+    QSet<QString> m_playlistSongUpdates;
     ScrobbleTracker m_scrobbles;
     // Listens the server did not get (it was not reachable), resent with the next one.
     QList<Listen> m_unsent;

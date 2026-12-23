@@ -55,9 +55,9 @@ protected:
     // Replaces the rows with `items`, telling the views only about the rows between what both lists
     // start and end with. Moving on in a queue removes rows at the top; removing or adding songs
     // touches only those rows. The other rows are kept, so their delegates are not built again.
-    // Rows are matched by id; a kept row takes the new row's data without a dataChanged.
+    // Rows are matched by id. A server refresh can also notify the view about retained rows.
     template <typename T>
-    void syncRows(QList<T> &rows, QList<T> items)
+    void syncRows(QList<T> &rows, QList<T> items, bool refreshRetained)
     {
         const qsizetype before = rows.size();
         const qsizetype after = items.size();
@@ -82,6 +82,10 @@ protected:
         } else {
             rows = std::move(items);
         }
+        if (refreshRetained && head > 0)
+            emit dataChanged(index(0), index(int(head - 1)));
+        if (refreshRetained && tail > 0)
+            emit dataChanged(index(int(after - tail)), index(int(after - 1)));
     }
 
     // Calls `change` on each row whose id is `id`, and reports the rows it changed.
@@ -107,7 +111,8 @@ public:                                                                         
     QString idAt(int row) const override { return has(row) ? m_items.at(row).id : QString(); }    \
     void set(QList<T> items) { replaceRows(m_items, std::move(items)); }                          \
     void append(const QList<T> &items) { appendRows(m_items, items); }                            \
-    void sync(QList<T> items) { syncRows(m_items, std::move(items)); }                            \
+    void sync(QList<T> items, bool refreshRetained = false)                                        \
+    { syncRows(m_items, std::move(items), refreshRetained); }                                       \
                                                                                                    \
 protected:                                                                                         \
     int size() const override { return int(m_items.size()); }                                      \
@@ -168,6 +173,7 @@ public:
         YearRole,
         QualityRole,
         StarredRole,
+        PlayCountRole,
     };
 
     QVariant data(const QModelIndex &index, int role) const override;
@@ -204,15 +210,72 @@ class PlaylistModel : public ListModel
     LEGATO_LIST_MODEL_ROWS(Playlist)
 
 public:
-    enum Role { IdRole = Qt::UserRole + 1, NameRole, CommentRole, OwnerRole, CoverArtRole, SongCountRole, HueRole };
+    enum Role {
+        IdRole = Qt::UserRole + 1,
+        NameRole,
+        CommentRole,
+        OwnerRole,
+        CoverArtRole,
+        SongCountRole,
+        HueRole,
+        // The user's own: songs can be added and removed, and it can be renamed and deleted.
+        EditableRole,
+    };
 
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 };
 
-// Find in page (docs/design.md, "Song lists"): the songs of a SongModel whose title, artists or
-// album hold every word of `text`, ignoring case and accents. The view shows these rows; playing
-// and the song menu map them back with sourceRow(), so a song plays on into the whole list.
+class RadioStationModel : public ListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Radio stations come from Library.radioStations")
+    LEGATO_LIST_MODEL_ROWS(RadioStation)
+
+public:
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, StreamUrlRole, HomePageUrlRole };
+
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+};
+
+// The current song's lyrics (Player.lyrics): a row per line, with its time (seconds, -1 when not
+// synced) and lyric (its text).
+class LyricsModel : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Lyrics come from Player.lyrics")
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    enum Role { TimeRole = Qt::UserRole + 1, TextRole, EndTimeRole };
+
+    explicit LyricsModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : count(); }
+    int count() const { return int(m_lines.size()); }
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void set(const Lyrics &lyrics);
+    void clear();
+    // The line sung at `seconds`: the last one that has started. -1 before the first and for lyrics
+    // that are not synced.
+    int lineAt(double seconds) const;
+
+signals:
+    void countChanged();
+
+private:
+    QList<LyricLine> m_lines;
+    bool m_synced = false;
+};
+
+// The songs of a SongModel whose title, artists or album hold every word of `text`, ignoring case
+// and accents: the search's first group on an album, a playlist or Favorites (docs/design.md,
+// "Search"). sourceRow() maps a match back, so it plays on into the whole list.
 class SongFilter : public QSortFilterProxyModel
 {
     Q_OBJECT
@@ -235,6 +298,8 @@ public:
 
     // The row in `songs` of the row shown here; -1 for none.
     Q_INVOKABLE int sourceRow(int row) const;
+    // Up to `count` matches as maps of row (in `songs`), songId, title, artist and coverArt.
+    Q_INVOKABLE QVariantList firstMatches(int count) const;
     QVariant data(const QModelIndex &index, int role) const override;
 
     // Lower case without accents or other marks, for matching: "Beyoncé" -> "beyonce".

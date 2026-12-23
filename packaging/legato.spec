@@ -13,7 +13,7 @@ Source0:        %{name}-%{tarver}-linux-x86_64.tar.gz
 ExclusiveArch:  x86_64
 
 BuildRequires:  desktop-file-utils
-BuildRequires:  libappstream-glib
+BuildRequires:  appstream
 
 # Qt and ICU are in the bundle: rpm neither offers them to other packages nor looks for them in the
 # system. Everything else the bundle links, libmpv and QtKeychain among it, rpm's dependency
@@ -49,7 +49,7 @@ cp -a icons/hicolor %{buildroot}%{_datadir}/icons/
 # gdk-pixbuf (GNOME Shell's app grid) looks for "<svg" in the first bytes only.
 head -c 200 %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.eeegoloauq.legato.svg | grep -q '<svg'
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.eeegoloauq.legato.desktop
-appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.eeegoloauq.legato.metainfo.xml
+appstreamcli validate --no-net --pedantic %{buildroot}%{_metainfodir}/io.github.eeegoloauq.legato.metainfo.xml
 
 %files
 %license LICENSE

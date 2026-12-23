@@ -57,10 +57,14 @@ def album(i):
     return {"id": f"a{i}", "name": name, "artist": artist, "artistId": artist_id(artist),
             "artists": [{"id": artist_id(artist), "name": artist}],
             "coverArt": f"al-a{i}", "year": 1965 + i % 60, "genre": ["Jazz", "Folk", "Electronic"][i % 3],
+            # Every fifth album is tagged with many genres, as real libraries often are.
+            "genres": [{"name": g} for g in [["Jazz", "Folk", "Electronic"][i % 3]]
+                       + (["Ambient", "Soundtrack", "Downtempo", "Chillout", "Experimental"] if i % 5 == 0 else [])],
             "songCount": 2 if kind == "single" else SONGS_PER_ALBUM, "duration": 30 * SONGS_PER_ALBUM,
             "created": f"2026-{1 + i % 12:02d}-{1 + i % 28:02d}T12:00:00Z", "releaseTypes": [kind],
             "playCount": (i * 37) % 23 if i % 4 == 0 else 0, "recordLabels": [{"name": "Fake Records"}],
-            "releaseDate": {"year": 1965 + i % 60, "month": 1 + i % 12, "day": 1 + i % 28}}
+            "releaseDate": {"year": 1965 + i % 60, "month": 1 + i % 12, "day": 1 + i % 28},
+            **({"played": f"2026-10-{1 + i % 28:02d}T20:00:00Z"} if i % 4 == 0 and (i * 37) % 23 else {})}
 
 
 ALBUMS = sorted((album(i) for i in range(ALBUM_COUNT)), key=lambda a: a["name"].lower())
@@ -73,7 +77,14 @@ PLAYLISTS = [
      "changed": "2026-09-02T08:00:00Z", "songs": [f"a{i}-s2" for i in range(3, 300, 13)]},
     {"id": "p3", "name": "Empty For Now", "comment": "", "owner": USER, "changed": "2026-11-01T10:00:00Z",
      "songs": []},
+    # Another user's public playlist: listed, read only, as Navidrome sends it.
+    {"id": "p4", "name": "Shared by Sam", "comment": "", "owner": "sam", "readonly": True,
+     "changed": "2026-10-20T10:00:00Z", "songs": [f"a{i}-s3" for i in range(5, 200, 31)]},
 ]
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def starred(item, key):
@@ -97,6 +108,13 @@ def songs(a):
                 "discNumber": 2 if two_discs and n > count // 2 else 1, "year": a["year"],
                 "size": 5_300_000, "playCount": a["playCount"] * (n % 3), "genre": a["genre"],
                 "genres": [{"name": a["genre"]}, {"name": "Ambient"}], "created": a["created"]}
+        song["albumArtists"] = a["artists"]
+        song["displayAlbumArtist"] = a["artist"]
+        # A guest on the second song of every sixth album: the next artist, for Appears On.
+        if n == 2 and int(a["id"][1:]) % 6 == 1:
+            guest = ARTISTS[(ARTISTS.index(a["artist"]) + 1) % len(ARTISTS)]
+            song["artists"] = a["artists"] + [{"id": artist_id(guest), "name": guest}]
+            song["artist"] = f"{a['artist']} feat. {guest}"
         if song["playCount"]:
             song["played"] = "2026-10-30T19:45:00Z"
         out.append(starred(song, song["id"]))
@@ -134,6 +152,8 @@ def album_list(kind):
         return sorted(ALBUMS, key=lambda a: (a["artist"].lower(), a["name"].lower()))
     if kind == "byYear":
         return sorted(ALBUMS, key=lambda a: a["year"], reverse=True)
+    if kind == "recent":
+        return sorted((a for a in ALBUMS if a.get("played")), key=lambda a: a["played"], reverse=True)
     if kind == "frequent":
         return sorted((a for a in ALBUMS if a["playCount"]), key=lambda a: a["playCount"], reverse=True)
     if kind == "random":
@@ -324,10 +344,32 @@ class Handler(BaseHTTPRequestHandler):
             if not p:
                 return self.api(error=(70, "Playlist not found"))
             return self.api({"playlist": playlist(p, entries=True)})
+        if endpoint == "createPlaylist":
+            new = {"id": f"p{max(int(p['id'][1:]) for p in PLAYLISTS) + 1}", "name": q.get("name", ""),
+                   "comment": "", "owner": USER, "changed": now(), "songs": all_q.get("songId", [])}
+            PLAYLISTS.append(new)
+            return self.api({"playlist": playlist(new, entries=True)})
+        if endpoint in ("updatePlaylist", "deletePlaylist"):
+            p = next((p for p in PLAYLISTS if p["id"] == q.get("playlistId", q.get("id"))), None)
+            if not p:
+                return self.api(error=(70, "Playlist not found"))
+            if p["owner"] != USER:
+                return self.api(error=(50, "You are not allowed to change this playlist"))
+            if endpoint == "deletePlaylist":
+                PLAYLISTS.remove(p)
+                return self.api()
+            if "name" in q:
+                p["name"] = q["name"]
+            drop = {int(i) for i in all_q.get("songIndexToRemove", [])}
+            p["songs"] = [s for i, s in enumerate(p["songs"]) if i not in drop] + all_q.get("songIdToAdd", [])
+            p["changed"] = now()
+            return self.api()
         if endpoint == "search3":
             size, offset = min(int(q.get("songCount", 20)), 500), int(q.get("songOffset", 0))
             query = q.get("query", "").strip('"').lower()
-            every = [s for a in ALBUMS for s in songs(a) if query in s["title"].lower()]
+            # As Navidrome: the title or any of the song's artists.
+            every = [s for a in ALBUMS for s in songs(a)
+                     if query in s["title"].lower() or any(query in r["name"].lower() for r in s["artists"])]
             result = {"song": every[offset:offset + size]}
             # The Songs page lists every song with an empty query and asks for no artists or albums.
             artist_count, album_count = int(q.get("artistCount", 20)), int(q.get("albumCount", 20))
@@ -348,6 +390,13 @@ class Handler(BaseHTTPRequestHandler):
         if endpoint == "scrobble":
             # Printed, so a test run can check what legato reported.
             print("scrobble", q.get("submission"), all_q.get("id", []), all_q.get("time", []), flush=True)
+            # A listen counts, as on Navidrome: Most played and Recently played follow it.
+            if q.get("submission", "true") != "false":
+                for song_id in all_q.get("id", []):
+                    a = BY_ID.get(song_id.rsplit("-s", 1)[0])
+                    if a:
+                        a["playCount"] += 1
+                        a["played"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             return self.api()
         if endpoint == "getOpenSubsonicExtensions":
             return self.api({"openSubsonicExtensions": [{"name": "formPost", "versions": [1]},

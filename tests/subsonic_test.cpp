@@ -1,7 +1,10 @@
 #include "subsonic.h"
 
 #include <QNetworkAccessManager>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
+#include <QThread>
 #include <QUrlQuery>
 
 using namespace Qt::Literals::StringLiterals;
@@ -124,16 +127,28 @@ private slots:
             "created":"2026-11-01T01:49:37.22605989Z","played":"2026-11-03T08:55:23.176Z"}}})";
         const Song song = subsonic::parseSong(subsonic::parseEnvelope(json).body);
         QCOMPARE(song.id, u"s1"_s);
-        QCOMPARE(song.genre, u"Rock, Indie"_s);
+        QCOMPARE(song.genres, QStringList({u"Rock"_s, u"Indie"_s}));
         QCOMPARE(song.created.date(), QDate(2026, 11, 1));
         QCOMPARE(song.played.toUTC().date(), QDate(2026, 11, 3));
+        // No album artists on a plain Subsonic server: not the song's artist in their place.
+        QVERIFY(song.albumArtists.isEmpty());
+        QVERIFY(song.albumArtist.isEmpty());
+
+        const QByteArray feature = R"({"subsonic-response":{"status":"ok","song":{"id":"s2",
+            "artist":"Low feat. Mimi","artists":[{"id":"r1","name":"Low"},{"id":"r2","name":"Mimi"}],
+            "albumArtists":[{"id":"r3","name":"Various"}],"displayAlbumArtist":"Various Artists"}}})";
+        const Song guest = subsonic::parseSong(subsonic::parseEnvelope(feature).body);
+        QCOMPARE(guest.artists.size(), 2);
+        QCOMPARE(guest.albumArtists.size(), 1);
+        QCOMPARE(guest.albumArtists.first().id, u"r3"_s);
+        QCOMPARE(guest.albumArtist, u"Various Artists"_s);
         QVERIFY(subsonic::parseSong(subsonic::parseEnvelope(R"({"subsonic-response":{"status":"ok"}})").body).id.isEmpty());
 
         const QByteArray album = R"({"subsonic-response":{"status":"ok","album":{"id":"a1","name":"X",
             "genre":"Jazz","recordLabels":[{"name":"Blue Note"}],"releaseDate":{"year":1959,"month":8,"day":17},
             "song":[]}}})";
         const Album parsed = subsonic::parseAlbum(subsonic::parseEnvelope(album).body).album;
-        QCOMPARE(parsed.genre, u"Jazz"_s);
+        QCOMPARE(parsed.genres, QStringList{u"Jazz"_s});
         QCOMPARE(parsed.recordLabels, QStringList{u"Blue Note"_s});
         QCOMPARE(parsed.releaseDate, QDate(1959, 8, 17));
         // A year alone is no date: Album::year has it.
@@ -170,6 +185,14 @@ private slots:
         QCOMPARE(playlist.playlist.name, u"Late"_s);
         QCOMPARE(playlist.playlist.changed.date(), QDate(2026, 3, 3));
         QCOMPARE(playlist.songs.size(), 1);
+        QVERIFY(!playlist.playlist.readonly);
+        // Navidrome marks another user's public playlist read only.
+        const QByteArray shared = R"({"subsonic-response":{"status":"ok","playlists":{"playlist":[
+            {"id":"p2","name":"Theirs","owner":"sam","public":true,"readonly":true}]}}})";
+        const QList<Playlist> lists = subsonic::parsePlaylists(subsonic::parseEnvelope(shared).body);
+        QCOMPARE(lists.size(), 1);
+        QVERIFY(lists.first().readonly);
+        QCOMPARE(lists.first().owner, u"sam"_s);
 
         QCOMPARE(subsonic::parseSongCount(subsonic::parseEnvelope(
                      R"({"subsonic-response":{"status":"ok","scanStatus":{"scanning":false,"count":3762}}})").body),
@@ -334,6 +357,93 @@ private slots:
         QCOMPARE(parsed.queryItemValue(u"t"_s),
                  subsonic::token(u"secret"_s, parsed.queryItemValue(u"s"_s)));
         QCOMPARE(client.cacheKey(), u"jo_ni_https___music.example.org"_s);
+    }
+
+    // The reply is read on another thread; the answer comes back on the caller's.
+    void fetchesAndAnswersOnTheCallersThread()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&server] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                    const QByteArray request = socket->readAll();
+                    if (!request.contains("\r\n\r\n"))
+                        return;
+                    const QByteArray body = request.contains("getAlbumList2")
+                        ? R"({"subsonic-response":{"status":"ok","albumList2":{"album":[{"id":"al-1","name":"A"}]}}})"
+                        : R"({"subsonic-response":{"status":"failed","error":{"code":70,"message":"no"}}})";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                  + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        QNetworkAccessManager network;
+        SubsonicClient client({u"http://127.0.0.1:%1"_s.arg(server.serverPort()), u"test"_s, u"test"_s}, &network);
+        QThread *const caller = QThread::currentThread();
+        QList<Album> albums;
+        QString albumError = u"not done"_s;
+        client.albumList(u"newest"_s, 10, 0, [&](QList<Album> list, QString error) {
+            QCOMPARE(QThread::currentThread(), caller);
+            albums = std::move(list);
+            albumError = std::move(error);
+        });
+        QTRY_COMPARE(albumError, QString());
+        QCOMPARE(albums.size(), 1);
+        QCOMPARE(albums.constFirst().id, u"al-1"_s);
+
+        QString lyricsError;
+        client.lyrics(u"so-1"_s, [&](Lyrics, QString error) { lyricsError = std::move(error); });
+        QTRY_COMPARE(lyricsError, u"server error 70: no"_s);
+    }
+
+    void parsesRadioStationsStrictly()
+    {
+        const QByteArray payload =
+            "{"
+            "\"subsonic-response\": {"
+            "\"status\": \"ok\","
+            "\"internetRadioStations\": {"
+            "\"internetRadioStation\": ["
+            "{\"id\": \"r1\", \"name\": \" Groove Salad \", "
+            "\"streamUrl\": \"https://ice1.example.org/stream\", "
+            "\"homePageUrl\": \"https://example.org\"},"
+            "{\"id\": \"r2\", \"name\": \"Bad File\", "
+            "\"streamUrl\": \"file:///etc/passwd\", "
+            "\"homePageUrl\": \"https://example.org\"},"
+            "{\"id\": \"r3\", \"name\": \"Bad Edl\", "
+            "\"streamUrl\": \"edl://%10%http://x\", "
+            "\"homePageUrl\": \"javascript:alert(1)\"},"
+            "{\"id\": \"r4\", \"name\": \"HTTP OK, bad home\", "
+            "\"streamUrl\": \"http://stream.example.org:8000/live.mp3\", "
+            "\"homePageUrl\": \"javascript:alert(1)\"}"
+            "]}}}";
+        const ApiResult result = subsonic::parseEnvelope(payload);
+        QVERIFY(result.ok());
+        const QList<RadioStation> stations = subsonic::parseRadioStations(result.body);
+        QCOMPARE(stations.size(), 2);
+        QCOMPARE(stations[0].id, u"r1"_s);
+        QCOMPARE(stations[0].name, u"Groove Salad"_s);
+        QCOMPARE(stations[0].streamUrl, u"https://ice1.example.org/stream"_s);
+        QCOMPARE(stations[0].homePageUrl, u"https://example.org"_s);
+        QCOMPARE(stations[1].id, u"r4"_s);
+        QVERIFY(stations[1].homePageUrl.isEmpty());
+        QVERIFY(subsonic::isRadioId(u"radio:r1"_s));
+        QVERIFY(!subsonic::isRadioId(u"so-1"_s));
+    }
+
+    void parsesSongBpm()
+    {
+        const ApiResult result = subsonic::parseEnvelope(R"({
+            "subsonic-response": {
+                "status": "ok",
+                "song": { "id": "s1", "title": "Pulse", "bpm": 124 }
+            }
+        })");
+        QVERIFY(result.ok());
+        QCOMPARE(subsonic::parseSong(result.body).bpm, 124);
     }
 };
 

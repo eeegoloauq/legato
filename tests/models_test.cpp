@@ -143,6 +143,9 @@ private slots:
         mixed[1].suffix = u"mp3"_s;
         // Mixed formats: none named.
         QCOMPARE(songSummary(mixed, true), u"2 songs, 41 minutes, 312 MB"_s);
+        mixed[1].duration = 0;
+        QCOMPARE(songSummary(mixed, true), u"2 songs, 312 MB"_s);
+        QCOMPARE(songSummary({song(u"unknown"_s, 1, 0)}, false), u"1 song"_s);
     }
 
     // Find in page: every word somewhere in title, artists or album, without case or accents.
@@ -177,19 +180,51 @@ private slots:
         // Disc 2 starts at this row in the album, not among the matches.
         QCOMPARE(filter.data(filter.index(0, 0), SongModel::DiscHeaderRole).toInt(), 0);
 
+        // The search's first group: the rows of `songs`, so a match plays on into the whole list.
+        const QVariantList first = filter.firstMatches(5);
+        QCOMPARE(first.size(), 1);
+        QCOMPARE(first.first().toMap().value(u"row"_s).toInt(), 2);
+        QCOMPARE(first.first().toMap().value(u"title"_s).toString(), u"Freedom"_s);
+
         filter.setText(u"hold"_s);
         QCOMPARE(filter.count(), 1);
         QCOMPARE(filter.sourceRow(0), 1);
         filter.setText(u"lemonade"_s);
         QCOMPARE(filter.count(), 3);
+        QCOMPARE(filter.firstMatches(2).size(), 2);
         filter.setText(u"nothing"_s);
         QCOMPARE(filter.count(), 0);
         QCOMPARE(filter.sourceRow(0), -1);
 
         filter.setText(QString());
         QCOMPARE(filter.count(), 3);
+        // Nothing typed, nothing found: the search lists no songs of the page.
+        QVERIFY(filter.firstMatches(5).isEmpty());
         QCOMPARE(filter.data(filter.index(2, 0), SongModel::DiscHeaderRole).toInt(), 2);
         QCOMPARE(SongFilter::fold(u"Sigur Rós Ágætis"_s), u"sigur ros agætis"_s);
+    }
+
+    void findsTheLineBeingSung()
+    {
+        LyricsModel model;
+        QSignalSpy counts(&model, &LyricsModel::countChanged);
+        model.set({{{1000, u"one"_s}, {2500, QString()}, {4000, u"three"_s}}, true});
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(counts.size(), 1);
+        QCOMPARE(model.data(model.index(1), LyricsModel::TimeRole).toDouble(), 2.5);
+        QCOMPARE(model.lineAt(0.5), -1);
+        QCOMPARE(model.lineAt(1.0), 0);
+        QCOMPARE(model.lineAt(2.499), 0);
+        QCOMPARE(model.lineAt(2.5), 1);
+        QCOMPARE(model.lineAt(600), 2);
+
+        // Lyrics that are not synced have no line being sung.
+        model.set({{{-1, u"one"_s}, {-1, u"two"_s}}, false});
+        QCOMPARE(model.lineAt(10), -1);
+        QCOMPARE(model.data(model.index(0), LyricsModel::TimeRole).toDouble(), -1.0);
+        model.clear();
+        QCOMPARE(model.count(), 0);
+        QCOMPARE(model.lineAt(10), -1);
     }
 };
 

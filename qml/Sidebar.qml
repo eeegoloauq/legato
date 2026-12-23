@@ -6,16 +6,31 @@ import Legato
 
 // The sidebar (docs/design.md, "Shell"): the pages, the pins, each playlist with its cover, and
 // Settings at the foot. It has no background of its own: the window's backdrop shows through, split
-// from the content by a hairline. Search opens the palette. Library rows and the playlists can be
-// taken off (a right click, or Settings); a right click on a pin unpins it.
+// from the content by a hairline. Library rows and the playlists can be taken off (a right click,
+// or Settings); a right click on a pin unpins it. In a narrow window it lies over the content
+// (`floating`), on the backdrop's color with a shadow.
 Item {
     id: sidebar
 
     // The current page's route, for the highlight.
     property var route: ({ page: "" })
+    property bool floating: false
 
     signal navigate(var route)
-    signal searchRequested()
+
+    Shadow {
+        anchors.fill: parent
+        visible: sidebar.floating && Theme.shadowsOn
+        offset.x: 8
+        blur: 32
+        color: Theme.shadow
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: sidebar.floating
+        color: Theme.backdrop
+    }
 
     Rectangle {
         anchors.right: parent.right
@@ -32,9 +47,8 @@ Item {
         width: parent.width
         height: Theme.headerHeight
 
-        DragHandler {
-            target: null
-            onActiveChanged: if (active) sidebar.Window.window.startSystemMove()
+        WindowDragArea {
+            anchors.fill: parent
         }
     }
 
@@ -121,7 +135,6 @@ Item {
             bottomPadding: 1
 
             PageItem { glyph: "home"; text: qsTr("Home"); target: ({ page: "home" }) }
-            SidebarItem { width: parent.width; glyph: "search"; text: qsTr("Search"); onClicked: sidebar.searchRequested() }
 
             // Pinned albums, artists and playlists, in the order they were pinned.
             SectionLabel { visible: Prefs.pins.length > 0; text: qsTr("Pinned") }
@@ -146,7 +159,7 @@ Item {
             }
 
             SectionLabel {
-                visible: ["recent", "artists", "albums", "songs", "favorites"].some(page => Prefs.rowShown(page))
+                visible: ["recent", "artists", "albums", "songs", "favorites", "radio"].some(page => Prefs.rowShown(page))
                 text: qsTr("Library")
             }
             LibraryItem { glyph: "schedule"; text: qsTr("Recently Added"); target: ({ page: "recent" }) }
@@ -154,6 +167,7 @@ Item {
             LibraryItem { glyph: "library_music"; text: qsTr("Albums"); target: ({ page: "albums" }) }
             LibraryItem { glyph: "music_note"; text: qsTr("Songs"); target: ({ page: "songs" }) }
             LibraryItem { glyph: "star"; text: qsTr("Favorites"); target: ({ page: "favorites" }) }
+            LibraryItem { glyph: "radio"; text: qsTr("Radio"); target: ({ page: "radio" }) }
 
             SectionLabel { visible: Prefs.rowShown("playlists"); text: qsTr("Playlists") }
             LibraryItem { glyph: "grid_view"; text: qsTr("All Playlists"); target: ({ page: "playlists" }) }
@@ -166,6 +180,7 @@ Item {
             required property string name
             required coverArt
             required hue
+            required property bool editable
 
             cover: true
             text: name
@@ -175,6 +190,7 @@ Item {
                 playlistMenu.name = playlistRow.name
                 playlistMenu.coverArt = playlistRow.coverArt
                 playlistMenu.hue = playlistRow.hue
+                playlistMenu.editable = playlistRow.editable
                 playlistMenu.openAt(null, at.x, at.y)
             }
         }

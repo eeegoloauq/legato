@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import Legato
 
 // The shell (docs/design.md, "Shell"): the sidebar, pages in the content area under a glass header
@@ -11,14 +10,35 @@ ApplicationWindow {
     id: window
 
     property bool fullScreenOpen: Qt.application.arguments.indexOf("--full-screen") >= 0
+    // 0 closed, 1 open; drives the open/close transition while keeping the shell hidden at rest.
+    property real fullScreenReveal: fullScreenOpen ? 1 : 0
+
+    Behavior on fullScreenReveal {
+        enabled: Theme.animationsOn
+        NumberAnimation { duration: Theme.panelMs; easing.type: Easing.InOutCubic }
+    }
     // The right panel: open or not, and which page it shows ("queue" or "lyrics").
     // --panel queue|lyrics opens it at start (development).
     readonly property int panelArg: Qt.application.arguments.indexOf("--panel")
     property bool panelOpen: panelArg >= 0
     property string panelPage: panelArg >= 0 ? Qt.application.arguments[panelArg + 1] || "queue" : "queue"
 
+    // Under this width the sidebar takes no room from the content: it stays away, and the sidebar
+    // button (F9) opens it over the content until a page is chosen or the content is clicked.
+    readonly property bool narrow: width < 1000
+    property bool sidebarFloating: false
+    readonly property bool sidebarShown: narrow ? sidebarFloating : Prefs.sidebarOpen
     // The content leaves room for the sidebar from the moment it starts to show until it is gone.
-    readonly property bool sidebarSpace: Prefs.sidebarOpen || sidebar.visible
+    readonly property bool sidebarSpace: !narrow && (Prefs.sidebarOpen || sidebar.visible)
+
+    function toggleSidebar() {
+        if (narrow)
+            sidebarFloating = !sidebarFloating
+        else
+            Prefs.sidebarOpen = !Prefs.sidebarOpen
+    }
+
+    onNarrowChanged: sidebarFloating = false
 
     function togglePanel(page) {
         if (panelOpen && panelPage === page) {
@@ -29,16 +49,95 @@ ApplicationWindow {
         }
     }
 
-    // Routes that back left, newest last, for forward (docs/design.md, "Navigation"). Back pops the
-    // stack, so the page under it returns as it was left; forward builds the page again.
-    property var forwardRoutes: []
+    // The one history for back and forward (docs/design.md, "Navigation"): every page visited,
+    // oldest first, as { route, offset, page, seen }, and `at`, the one showing. Only the pages
+    // seen last stay made (keptPages), so back to them is instant; the others are a route and a
+    // scroll offset and are made again when gone back to. Kept pages wait hidden in `parked`, where a
+    // change of the content's width (the side panel, the window) does not lay them out again
+    // (docs/architecture.md).
+    readonly property int keptPages: 4
+    readonly property int historyLength: 100
+    property var history: []
+    property int at: -1
+    property int seen: 0
+    readonly property bool canGoBack: at > 0
+    readonly property bool canGoForward: at < history.length - 1
     readonly property ContentPage currentPage: pages.currentItem as ContentPage
+
+    // Shows history[at], made again if it was let go.
+    function show(immediate) {
+        const entry = history[at]
+        // A page sized only by the stack drops to its implicit size when it leaves, and one with
+        // none (0) laid its grid out again twice per visit. Made and left at the content's size,
+        // a page is laid out again only if the window changed while it waited.
+        const size = { implicitWidth: pages.width, implicitHeight: pages.height }
+        if (pages.currentItem)
+            Object.assign(pages.currentItem, size)
+        if (!entry.page) {
+            entry.page = pageFor(entry.route).createObject(parked, Object.assign({ route: entry.route }, size))
+            entry.page.restore(entry.offset)
+        }
+        entry.seen = ++seen
+        pages.replace(null, entry.page, {}, immediate ? StackView.Immediate : StackView.Transition)
+        const made = history.filter(other => other.page).sort((a, b) => b.seen - a.seen)
+        for (const old of made.slice(keptPages))
+            release(old)
+    }
+
+    function release(entry) {
+        if (!entry.page)
+            return
+        entry.offset = entry.page.offset()
+        entry.page.destroy()
+        entry.page = null
+    }
+
+    // Before leaving the page showing: where it was scrolled to, for when it is made again.
+    function leave() {
+        const entry = history[at]
+        if (entry && entry.page)
+            entry.offset = entry.page.offset()
+    }
+
+    function open(route) {
+        const page = pageFor(route)
+        if (!page || (currentPage && JSON.stringify(currentPage.route) === JSON.stringify(route)))
+            return
+        leave()
+        // A new page drops what was ahead of the current one, as a browser does, and the oldest
+        // pages past historyLength.
+        const kept = history.slice(0, at + 1)
+        for (const gone of history.slice(at + 1))
+            release(gone)
+        kept.push({ route: route, offset: 0, page: null, seen: 0 })
+        for (const gone of kept.slice(0, Math.max(0, kept.length - historyLength)))
+            release(gone)
+        history = kept.slice(-historyLength)
+        at = history.length - 1
+        show(history.length === 1)
+    }
+
+    function back() {
+        if (!canGoBack || pages.busy)
+            return
+        leave()
+        at = at - 1
+        show(false)
+    }
+
+    function forward() {
+        if (!canGoForward || pages.busy)
+            return
+        leave()
+        at = at + 1
+        show(false)
+    }
 
     function pageFor(route) {
         return {
             home: homePage, recent: recentPage, albums: albumsPage, album: albumPage, artists: artistsPage,
-            artist: artistPage, songs: songsPage, favorites: favoritesPage, playlists: playlistsPage,
-            playlist: playlistPage, settings: settingsPage
+            artist: artistPage, songs: songsPage, favorites: favoritesPage, radio: radioPage,
+            playlists: playlistsPage, playlist: playlistPage, settings: settingsPage
         }[route.page] ?? null
     }
 
@@ -51,29 +150,6 @@ ApplicationWindow {
             return null
         const colon = value.indexOf(":")
         return colon < 0 ? { page: value } : { page: value.slice(0, colon), id: value.slice(colon + 1) }
-    }
-
-    function open(route) {
-        const page = pageFor(route)
-        if (!page || (currentPage && JSON.stringify(currentPage.route) === JSON.stringify(route)))
-            return
-        forwardRoutes = []
-        pages.push(page, { route: route })
-    }
-
-    function back() {
-        if (pages.depth < 2 || pages.busy)
-            return
-        forwardRoutes = forwardRoutes.concat([currentPage.route])
-        pages.pop()
-    }
-
-    function forward() {
-        if (forwardRoutes.length === 0 || pages.busy)
-            return
-        const route = forwardRoutes[forwardRoutes.length - 1]
-        forwardRoutes = forwardRoutes.slice(0, -1)
-        pages.push(pageFor(route), { route: route })
     }
 
     width: 1280
@@ -109,6 +185,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         Session.start()
+        open({ page: "home" })
         if (startRoute)
             open(startRoute)
     }
@@ -124,6 +201,29 @@ ApplicationWindow {
         function onInfoRequested(kind, id) {
             infoCard.show(kind, id)
         }
+
+        function onNameRequested(title, action, initial, done) {
+            askDialog.askName(title, action, initial, done)
+        }
+
+        function onConfirmRequested(title, detail, action, done) {
+            askDialog.confirm(title, detail, action, done)
+        }
+    }
+
+    Connections {
+        target: Library
+
+        function onNotice(text) {
+            notice.show(text)
+        }
+
+        function onPlaylistDeleted(id) {
+            Prefs.unpin("playlist", id)
+            const route = window.currentPage ? window.currentPage.route : null
+            if (route && route.page === "playlist" && route.id === id)
+                window.open({ page: "playlists" })
+        }
     }
 
     // Everything under a layer that covers the window (the full-screen player, the sign-in card) is
@@ -135,7 +235,7 @@ ApplicationWindow {
         id: shell
 
         anchors.fill: parent
-        visible: !window.fullScreenOpen && Session.state !== Session.SignIn
+        visible: window.fullScreenReveal < 1 && Session.state !== Session.SignIn
         // The keyboard goes back to the page once it shows again (hidden items take no focus).
         onVisibleChanged: if (visible && window.currentPage) window.currentPage.forceActiveFocus()
 
@@ -145,16 +245,20 @@ ApplicationWindow {
             // 0 hidden, 1 shown. Like the side panel, the content changes width once: hiding, the
             // sidebar slides out to the left and the content widens when it is gone; showing, the
             // content narrows at once and the sidebar slides into the space.
-            property real reveal: Prefs.sidebarOpen ? 1 : 0
+            property real reveal: window.sidebarShown ? 1 : 0
 
             x: -width * (1 - reveal)
             visible: reveal > 0
+            z: window.narrow ? 3 : 0
+            floating: window.narrow
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: Theme.sidebarWidth
             route: window.currentPage ? window.currentPage.route : ({ page: "" })
-            onNavigate: route => window.open(route)
-            onSearchRequested: searchPalette.open()
+            onNavigate: route => {
+                window.sidebarFloating = false
+                window.open(route)
+            }
 
             Behavior on reveal {
                 enabled: Theme.animationsOn
@@ -181,7 +285,6 @@ ApplicationWindow {
                 id: pages
 
                 anchors.fill: parent
-                initialItem: homePage
                 focus: true
                 // Carousels slide out of view at the content's edge, not over the sidebar or the panel.
                 clip: true
@@ -189,10 +292,16 @@ ApplicationWindow {
 
                 // The old page goes at once and the new one fades in over the background. A crossfade
                 // showed both pages at half strength, one through the other.
-                pushEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fastMs } }
-                pushExit: Transition { PropertyAction { property: "opacity"; value: 0 } }
-                popEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fastMs } }
-                popExit: Transition { PropertyAction { property: "opacity"; value: 0 } }
+                // The stack holds only the page showing; Main keeps the history (window.show).
+                replaceEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fastMs } }
+                replaceExit: Transition { PropertyAction { property: "opacity"; value: 0 } }
+            }
+
+            // The pages the history keeps made while they do not show (window.keptPages).
+            Item {
+                id: parked
+
+                visible: false
             }
 
             UnreachableView {
@@ -216,10 +325,34 @@ ApplicationWindow {
                     return view !== null && view.contentY - view.originY > Theme.headerHeight - 8
                 }
                 leftInset: window.sidebarSpace ? 20 : sidebarButton.x + sidebarButton.width + 8
-                canGoBack: pages.depth > 1
-                canGoForward: window.forwardRoutes.length > 0
+                canGoBack: window.canGoBack
+                canGoForward: window.canGoForward
                 onBackRequested: window.back()
                 onForwardRequested: window.forward()
+                onActionRequested: name => {
+                    switch (name) {
+                    case "lyrics":
+                    case "queue":
+                        window.panelPage = name
+                        window.panelOpen = true
+                        break
+                    case "fullScreen":
+                        window.fullScreenOpen = true
+                        break
+                    case "settings":
+                        window.open({ page: "settings" })
+                        break
+                    }
+                }
+            }
+
+            Notice {
+                id: notice
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: playerBar.top
+                anchors.bottomMargin: 12
+                source: pages
             }
 
             PlayerBar {
@@ -253,6 +386,14 @@ ApplicationWindow {
             }
         }
 
+        // A click on the content closes the sidebar lying over it.
+        MouseArea {
+            anchors.fill: parent
+            z: 2
+            visible: window.sidebarFloating
+            onClicked: window.sidebarFloating = false
+        }
+
         // Over the sidebar's top strip, its glyph in line with the rows' glyphs, and in the same place
         // while the sidebar is away: then back and forward move over to make room.
         IconButton {
@@ -261,13 +402,14 @@ ApplicationWindow {
             x: 15
             y: (Theme.headerHeight - height) / 2
             glyph: "dock_to_right"
-            tip: Prefs.sidebarOpen ? qsTr("Hide Sidebar (F9)") : qsTr("Show Sidebar (F9)")
+            z: 4
+            tip: window.sidebarShown ? qsTr("Hide Sidebar (F9)") : qsTr("Show Sidebar (F9)")
             tone: Theme.text2
-            onClicked: Prefs.sidebarOpen = !Prefs.sidebarOpen
+            onClicked: window.toggleSidebar()
         }
 
         // Only while it slides over the content; in place, a hairline divides them.
-        RectangularShadow {
+        Shadow {
             anchors.fill: sidePanel
             visible: sidePanel.visible && sidePanel.reveal < 1 && Theme.shadowsOn
             offset.x: -8
@@ -299,11 +441,13 @@ ApplicationWindow {
 
     Loader {
         anchors.fill: parent
-        active: window.fullScreenOpen
+        active: window.fullScreenOpen || window.fullScreenReveal > 0
+        enabled: window.fullScreenOpen
         // Takes the keyboard from the grid behind it, so Esc reaches the player and arrows or
         // Enter do not move or play albums nobody sees.
         onLoaded: (item as Item).forceActiveFocus()
         sourceComponent: FullScreenPlayer {
+            reveal: window.fullScreenReveal
             onClosed: window.fullScreenOpen = false
         }
     }
@@ -317,28 +461,12 @@ ApplicationWindow {
         sourceComponent: SignInView {}
     }
 
-    InfoCard {
-        id: infoCard
+    AskDialog {
+        id: askDialog
     }
 
-    SearchPalette {
-        id: searchPalette
-
-        onActionRequested: name => {
-            switch (name) {
-            case "lyrics":
-            case "queue":
-                window.panelPage = name
-                window.panelOpen = true
-                break
-            case "fullScreen":
-                window.fullScreenOpen = true
-                break
-            case "settings":
-                window.open({ page: "settings" })
-                break
-            }
-        }
+    InfoCard {
+        id: infoCard
     }
 
     ResizeEdges {}
@@ -391,6 +519,12 @@ ApplicationWindow {
         id: favoritesPage
 
         FavoritesPage {}
+    }
+
+    Component {
+        id: radioPage
+
+        RadioPage {}
     }
 
     Component {
@@ -495,27 +629,20 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F9"
-        onActivated: Prefs.sidebarOpen = !Prefs.sidebarOpen
+        onActivated: window.toggleSidebar()
     }
     Shortcut {
         sequence: "Ctrl+,"
         onActivated: window.open({ page: "settings" })
     }
-    // A text field keeps / for typing; the shortcut fires only where it types nothing.
+    // The search in the header (docs/design.md, "Search"). A text field keeps / for typing; the
+    // shortcut fires only where it types nothing. From the full-screen player, it goes back first.
     Shortcut {
-        sequences: ["Ctrl+K", "/"]
-        enabled: Session.state === Session.Ready || Session.state === Session.Unreachable
-        onActivated: searchPalette.open()
-    }
-    // Find in the page's songs where it has some, else the search palette (docs/design.md, "Song lists").
-    Shortcut {
-        sequence: "Ctrl+F"
+        sequences: ["Ctrl+K", "/", "Ctrl+F"]
         enabled: Session.state === Session.Ready || Session.state === Session.Unreachable
         onActivated: {
-            if (window.currentPage && window.currentPage.findable && !window.fullScreenOpen)
-                topBar.find()
-            else
-                searchPalette.open()
+            window.fullScreenOpen = false
+            topBar.search()
         }
     }
     // A song list with a chosen row takes Ctrl+I for that song first.
@@ -524,9 +651,28 @@ ApplicationWindow {
         enabled: Player.hasSong
         onActivated: Navigation.info("song", Player.songId)
     }
+    // Home's rows change only while no Home is on screen.
+    Binding {
+        target: HomeFeed
+        property: "showing"
+        value: window.currentPage !== null && window.currentPage.route.page === "home" && !window.fullScreenOpen
+    }
+
+    // The full-screen player's Esc is the window's, not the player's: a click on a slider or a
+    // menu that closes can leave the keyboard elsewhere, and Esc then did nothing.
+    Shortcut {
+        sequence: "Esc"
+        enabled: window.fullScreenOpen
+        onActivated: window.fullScreenOpen = false
+    }
     Shortcut {
         sequence: "Esc"
         enabled: window.panelOpen && !window.fullScreenOpen
         onActivated: window.panelOpen = false
+    }
+    Shortcut {
+        sequence: "Esc"
+        enabled: window.sidebarFloating && !window.panelOpen && !window.fullScreenOpen
+        onActivated: window.sidebarFloating = false
     }
 }

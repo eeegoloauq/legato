@@ -193,8 +193,8 @@ ContentPage {
         Column {
             id: body
 
-            x: Theme.gutter
-            width: Math.min(740, view.width - 2 * Theme.gutter)
+            x: Theme.sideMargin(view.width)
+            width: Math.min(740, view.width - 2 * Theme.sideMargin(view.width))
             topPadding: Theme.headerHeight + 8
             bottomPadding: Theme.barHeight + 64
             spacing: 32
@@ -232,6 +232,17 @@ ContentPage {
                         onToggled: Theme.coverColors = checked
                     }
                 }
+
+                SettingRow {
+                    label: qsTr("Transparency")
+                    detail: qsTr("The player bar, the header and menus blur what is under them. Off, they are solid, which is lighter on older graphics.")
+
+                    ToggleSwitch {
+                        checked: Theme.transparency
+                        Accessible.name: qsTr("Transparency")
+                        onToggled: Theme.transparency = checked
+                    }
+                }
             }
 
             Section {
@@ -244,6 +255,7 @@ ContentPage {
                         { page: "albums", label: qsTr("Albums") },
                         { page: "songs", label: qsTr("Songs") },
                         { page: "favorites", label: qsTr("Favorites") },
+                        { page: "radio", label: qsTr("Radio") },
                         { page: "playlists", label: qsTr("Playlists"), detail: qsTr("All Playlists and each playlist") }
                     ]
 
@@ -420,6 +432,22 @@ ContentPage {
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Add Server")
                         onClicked: Session.addServer()
+                    }
+                }
+            }
+
+            // What a bug report needs: the version and the log.
+            Section {
+                title: qsTr("About")
+
+                SettingRow {
+                    label: qsTr("Legato %1").arg(Qt.application.version)
+                    detail: Log.folder !== "" ? qsTr("Logs are kept in %1.").arg(Log.folder) : ""
+
+                    PushButton {
+                        visible: Log.folder !== ""
+                        text: qsTr("Show Logs")
+                        onClicked: Log.showFolder()
                     }
                 }
             }

@@ -1,9 +1,8 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import Legato
 
-// A menu in the app's look: a raised rounded card with a soft shadow. Its entries are Actions. An
+// A menu in the app's look: a rounded glass card with a soft shadow. Its entries are Actions. An
 // action with an icon color gets a dot in that color before its text (server status); a checked one
 // gets a check mark after it.
 //
@@ -67,11 +66,19 @@ Menu {
         leftPadding: 10
         rightPadding: 10
         indicator: Item {}
-        arrow: Item {}
+        // A submenu's row ends in a chevron.
+        arrow: Text {
+            x: item.width - width - item.rightPadding
+            y: (item.height - height) / 2
+            visible: item.subMenu !== null
+            text: "›"
+            color: Theme.text2
+            font.pixelSize: Theme.fs + 2
+        }
 
         contentItem: Item {
             readonly property real dotSpace: dot.visible ? 17 : 0
-            readonly property real checkSpace: item.checked ? 24 : 0
+            readonly property real checkSpace: item.checked || item.subMenu ? 24 : 0
 
             implicitWidth: dotSpace + label.implicitWidth + checkSpace
             implicitHeight: label.implicitHeight
@@ -119,7 +126,7 @@ Menu {
     background: Item {
         implicitWidth: 220
 
-        RectangularShadow {
+        Shadow {
             anchors.fill: parent
             visible: Theme.shadowsOn
             radius: Theme.radius
@@ -128,12 +135,13 @@ Menu {
             color: Theme.shadow
         }
 
-        Rectangle {
+        // Glass over the whole window, as the player bar: a menu over an album takes its color.
+        GlassPanel {
             anchors.fill: parent
             radius: Theme.radius
-            color: Theme.raised
-            border.width: 1
-            border.color: Theme.line
+            rim: true
+            thin: true
+            source: menu.parent ? menu.parent.Window.contentItem : null
         }
     }
 

@@ -16,7 +16,7 @@ Qt Quick and C++ with libmpv. [Decision 0001](decisions/0001-qt-quick.md) record
 | Application layer | C++20, exposed to QML as singletons (`Session`, `Library`, `Player`) and models. |
 | Audio | libmpv, audio only (no video output, no render API). |
 | HTTP and JSON | Qt Network (`QNetworkAccessManager`) and Qt's JSON classes. |
-| Effects | Qt Quick Effects (`MultiEffect` blur, `RectangularShadow`) and own shaders built with Qt Shader Tools. |
+| Effects | Qt Quick Effects (`MultiEffect` blur, `RectangularShadow` through `Shadow`, which deletes the material Qt leaves without an owner) and own shaders built with Qt Shader Tools. |
 | Images | Qt's image readers; the Qt Image Formats module adds WebP covers. |
 | Media keys / now playing | MPRIS over Qt D-Bus on Linux; SMTC on Windows later. |
 | Credentials | The system keychain through QtKeychain (Secret Service on Linux, Credential Manager on Windows). |
@@ -28,7 +28,7 @@ Qt Quick and C++ with libmpv. [Decision 0001](decisions/0001-qt-quick.md) record
 src/core     Qt-only logic without QML: Subsonic client, server list, cover cache, palette, play queue
 src/app      QML-facing classes: Session (servers, sign-in, keychain), Library, Player (libmpv), the
              list models, the pages' data objects, cover colors, cover image provider, frame meter
-src/main.cpp the executable: command line, engine, development options
+src/main.cpp the executable: log file, command line, engine, development options
 qml          the interface, one QML module (Legato)
 shaders      fragment shaders: rounded covers, drifting blobs, edge fade, shimmer, tint
 icons        Material Symbols Rounded, only those in use
@@ -44,9 +44,14 @@ module the app does. The executable is made in `src/`, a directory without QML, 
 The QML is a view. It calls `Session`, `Library` and `Player` (sign in, play, seek, enqueue) and
 binds to their properties. `Session` owns the server list and the passwords and hands `Library` the
 active server's credentials; a switch stops playback and every page reloads from the new server,
-dropping answers still on the way from the old one. Pages live in a `StackView` in `Main.qml` with
-one history for back and forward; each page is a `ContentPage` that names its title and its
-scrolling view, and anything can open a page through the `Navigation` singleton. Network access,
+dropping answers still on the way from the old one. `Main.qml` keeps one history for back and
+forward, as routes with a scroll offset (at most 100), and shows its current page in a `StackView`
+that holds only that page. The four pages seen last stay made, hidden outside the stack, so a change
+of the content's width lays out only the page showing; an older one is made again from its route
+and scrolls back to its offset as its rows arrive. Every visited page used to stay made: a long
+session held 80 grids and over 1 GB, and opening the side panel laid them all out again for seconds.
+Each page is a `ContentPage` that names its title and its scrolling view, and anything can open a
+page through the `Navigation` singleton. Network access,
 playback, decoding and caching happen in C++, off the GUI thread where they could stall a frame.
 
 Each library page declares the data it shows: `AlbumDetails { albumId: ... }`,
@@ -71,15 +76,19 @@ Navidrome's own native API is internal and is not used.
   Libraries are not merged.
 - Streaming uses `stream` with `format=raw`, so the server sends original files and never transcodes.
   A quality setting (MP3 320, Opus 192/128) can come later.
+- Replies that fill a page or the queue are read on one parser thread of the client's (a 500-song
+  page is 5 ms or more of JSON) and answered on the GUI thread in the order they arrived. Short ones
+  (ping, stars, scrobbles, the song count, playlist edits, saving the queue) are read where they
+  arrive.
 
 Endpoints in use, tested against Navidrome 0.64.1:
 
 | Feature | Endpoint |
 |---|---|
-| Home lists, Albums page | `getAlbumList2` (`newest`, `random`, `frequent`, `alphabeticalByName`, `alphabeticalByArtist`, `byYear` with `fromYear=9999&toYear=0` for newest first) |
+| Home lists, Albums page | `getAlbumList2` (`recent`, `newest`, `random`, `frequent`, `alphabeticalByName`, `alphabeticalByArtist`, `byYear` with `fromYear=9999&toYear=0` for newest first) |
 | Album, artist pages | `getAlbum`, `getArtist`, `getArtists`; artist photos are `getCoverArt` of the artist's `coverArt`, so `getArtistInfo2` is not needed yet |
 | Songs page | `search3` with an empty query, 500 songs a page as the list scrolls; the count from `getScanStatus` |
-| Search | `search3` (palette: 4 artists, 5 albums, 8 songs, after a 150 ms pause in typing) |
+| Search | `search3` (3 artists, 4 albums, 5 songs, after a 150 ms pause in typing); up to 3 playlists from the loaded list; the page's own songs are matched locally |
 | Artwork | `getCoverArt` with `size` |
 | Playback | `stream` |
 | Shuffle library | `getRandomSongs` |
@@ -89,7 +98,9 @@ Endpoints in use, tested against Navidrome 0.64.1:
 | Top songs | own play counts first (`playCount` of the artist's songs), `getTopSongs` (Last.fm, matched to the library) as fallback |
 | Queue resume | `savePlayQueue` / `getPlayQueue` (current song, position in ms, `changedBy`, `changed`) |
 | Favorites | `star`, `unstar` with `id`, `albumId` or `artistId`, `getStarred2` |
-| Playlists | `getPlaylists`, `getPlaylist` |
+| Playlists | `getPlaylists`, `getPlaylist`; `createPlaylist`, `updatePlaylist` (`songIdToAdd`, `songIndexToRemove`, `name`), `deletePlaylist`, as a POST form when the server takes one. Editable: owned by the user and not `readonly` (Navidrome) |
+| Appears On | `search3` with the artist's name (up to 500 songs): songs whose `artists` include the artist, on albums that are not the artist's own (`getArtist` lists only albums the artist is the album artist of, unless Navidrome's `Subsonic.ArtistParticipations` is on) |
+| Album artists of a song | OpenSubsonic `albumArtists`, `displayAlbumArtist` |
 | Multiple artists per song | OpenSubsonic `artists` arrays |
 | Singles and EPs | OpenSubsonic `releaseTypes`; if missing, albums with 1–3 songs count as singles |
 
@@ -105,6 +116,11 @@ next one, several in one request; a server switch or quitting drops them.
 mpv is used for streaming, buffering, gapless playback, codec support and audio device
 selection. Legato talks to libmpv directly: options and commands from the GUI thread, events drained
 on the GUI thread after mpv's wakeup callback.
+
+The player uses the catalog's track duration for the seek bars, desktop controls and crossfade.
+When it is unknown, the player shows elapsed time and leaves the full-track seek bars inactive.
+Timestamp seeks still work when mpv reports full seeking. A transition with an unknown duration
+uses gapless playback and advances at the end of the stream.
 
 Legato owns the queue (`src/core/playqueue.*`): the songs as given and the order they play in, with
 its own shuffle. mpv's playlist only holds the current song and the next one, so mpv fetches the
@@ -165,7 +181,8 @@ Modes (Settings > Playback > Crossfade: Off, Automatic, Fixed):
    arrives (where the old song begins to fade), then swaps in 0.5 s: the old song's low end is cut
    and the new one's comes back, so two kicks and two basslines never stack. Each deck has a low
    shelf at 200 Hz in its filter chain from the start (`af=@swap:lavfi=[lowshelf@swap=...]`, 0 dB:
-   adding a filter later would restart the audio chain, a gap), and `af-command swap g <dB>
+   adding a filter later would restart the audio chain, a gap), in floating point (`precision=f64`:
+   newer FFmpeg would run it on integer samples, which a loud master clips even at 0 dB), and `af-command swap g <dB>
    lowshelf@swap` moves its gain to -24 dB and back in the fade's 20 ms steps (the target must name
    the filter: the default "all" fails). Fixed crossfade stays a plain fade.
 
@@ -211,8 +228,21 @@ every 10 s) asks again and takes a newer queue saved elsewhere meanwhile.
   `io.github.eeegoloauq.legato`: the Wayland app id, the `.desktop` file and the AppStream id.
 - Settings live in `~/.config/legato/settings.conf`, caches (covers, crossfade levels, lyrics) in
   `~/.cache/legato/`; on Windows both under `%LOCALAPPDATA%\legato`.
-- Linux cannot blur behind a window, so the sidebar is solid. The glass header and player bar blur
-  Legato's own content, which works everywhere.
+- The caches take at most 512 MB together (`src/core/diskcache.*`). A minute after the start and
+  every six hours, the least recently used files go; a file's modification time is its last use,
+  set when it is read (at most once a day per file, so scrolling does not write to the disk). Only
+  `covers/`, `mix/` and `lyrics/` are trimmed: the cache directory also holds Qt's shader caches,
+  and on Windows the settings.
+- Linux cannot blur behind a window, so the sidebar is solid. The glass (header, player bar, menus,
+  the search's results, the notice) blurs Legato's own content, which works everywhere
+  (`qml/GlassPanel.qml`). A panel finds where it is in what it blurs before every frame: a binding
+  sees only its own position, which stays at zero inside a parent that moves (the player bar, a
+  menu), and the player bar blurred the top of the page until 0.1.1. Settings > Transparency turns
+  the blur off.
+- The frameless window moves through `qml/WindowDragArea.qml`, a MouseArea that calls
+  `startSystemMove()` once a drag passes the threshold. Not a DragHandler: Qt shows a press to the
+  pointer handlers under the item that took it, so a DragHandler took a text field's selection or a
+  slider's drag and moved the window instead (before 0.1.1).
 
 ## Artwork and colors
 
@@ -220,12 +250,30 @@ every 10 s) asks again and takes a newer queue saved elsewhere meanwhile.
 the cache directory, one folder per server and user. File names are hashes of the cover id, so a
 server's ids never form a path. `CoverProvider` serves `image://cover/<id>` to QML: it decodes and
 center-crops on a worker thread at exactly the size the image is shown, so the GPU never scales
-covers and scrolling never decodes on the GUI thread.
+covers and scrolling never decodes on the GUI thread. A download that fails on the way (no answer, a
+timeout, a 5xx) is asked for again after 2, 6 and 20 s, then every minute while a cover on screen
+still waits for it; a 4xx, a cover scrolled past and one from the server before a switch are not.
+Without this a cover missed during a short drop stayed blank as long as its row was made.
+
+A decoded cover is held by the image showing it: Qt keeps the pixels and the texture while an
+`Image` refers to them, shown or not. A hidden `RoundedImage` (a page parked in the history, a
+closed popup) lets go of its cover, and shown again it reads it from the disk cache and decodes it
+again, within the 40 ms in which it shows without fading in. On 2026-11-05 under Xvfb, twelve pages
+with four kept ended at 280 MiB PSS holding their covers, 271 MiB letting them go and 262 MiB with
+one kept page; the covers' share grows with the square of the device pixel ratio. A cache of decoded
+covers in memory would have kept what letting go saves for at most 30 ms per page.
+
+Views build only what shows. Grids and carousels are item views, and Home is a ListView of rows (as
+lumeo's shelves), so a row is built when it comes near the screen and the ones below are built after
+it, in the background (`cacheBuffer`). A cover card is light: its play and "…" buttons are made on
+the first hover or keyboard choice, and its image has the one layer it needs unless it crossfades
+(the player bar, the full-screen player). Home as a Column of rows built some sixty cards in the
+frame it opened, a pause of 100-200 ms.
 
 The accent color of the playing song (progress line, primary buttons, full-screen background) comes
-from `src/core/palette.*`: three prominent colors of the cover, and a version of the first with
-enough contrast against the light or dark background, so near-white and near-black covers still
-give a visible accent.
+from `src/core/palette.*`: three prominent colors of the cover, and a version of the first that
+reads as text on the light or dark background (WCAG 4.5:1, measured as relative luminance: HSL
+lightness put a yellow accent at 1.2:1 on white), so every cover gives a visible accent.
 
 ## Lyrics
 
@@ -243,6 +291,16 @@ commercial key and Genius has no lyrics API.
   failed request is not kept: LRCLIB is often busy (503), and the song is asked again next time.
 - Synced lyrics are preferred over plain ones. Rules in `src/core/lrclib.*` (tested), network and
   cache in `src/app/lyricsfinder.*`.
+
+## Log
+
+Every message (Qt's, QML's, mpv's warnings, legato's own categories such as `legato.automix`) goes to
+where it went before, the terminal or the journal, and also to `legato.log` in the state folder
+(`~/.local/state/legato`, `%LOCALAPPDATA%\legato\State` on Windows), first line the version, Qt and
+the system. Windows has no terminal for a GUI program, so without the file its messages were lost.
+Each start moves the last run's log to `legato.old.log`, since a report is usually about the run that
+just ended; a run writes at most 4 MiB, so two files bound the size. Settings > About shows the
+folder and opens it (`src/app/logfile.*`). More detail is `QT_LOGGING_RULES`, not a setting.
 
 ## Packaging and releases
 

@@ -2,11 +2,13 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QFuture>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPromise>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 
@@ -135,8 +137,8 @@ QDateTime parseDate(const QJsonValue &value)
     return QDateTime::fromString(value.toString(), Qt::ISODateWithMs);
 }
 
-// OpenSubsonic's genres joined, or the classic genre.
-QString parseGenres(const QJsonObject &o)
+// OpenSubsonic's genres, in the server's order, else the classic genre.
+QStringList parseGenres(const QJsonObject &o)
 {
     QStringList names;
     for (const QJsonValue &value : o.value("genres"_L1).toArray()) {
@@ -144,7 +146,10 @@ QString parseGenres(const QJsonObject &o)
         if (!name.isEmpty() && !names.contains(name))
             names.append(name);
     }
-    return names.isEmpty() ? o.value("genre"_L1).toString().trimmed() : names.join(", "_L1);
+    const QString classic = o.value("genre"_L1).toString().trimmed();
+    if (names.isEmpty() && !classic.isEmpty())
+        names.append(classic);
+    return names;
 }
 
 // OpenSubsonic's ItemDate: {year, month, day}. Invalid unless it has all three: a year alone is
@@ -180,7 +185,7 @@ Album parseAlbumObject(const QJsonObject &o)
     album.year = o.value("year"_L1).toInt();
     album.artistId = o.value("artistId"_L1).toString();
     album.artists = parseArtistRefs(o, "artists"_L1);
-    album.genre = parseGenres(o);
+    album.genres = parseGenres(o);
     album.songCount = o.value("songCount"_L1).toInt();
     album.duration = o.value("duration"_L1).toInt();
     album.playCount = o.value("playCount"_L1).toInt();
@@ -226,6 +231,7 @@ QList<Song> parseSongs(const QJsonValue &list, const QString &fallbackCover = {}
         song.coverArt = o.value("coverArt"_L1).toString(fallbackCover);
         song.suffix = o.value("suffix"_L1).toString();
         song.duration = o.value("duration"_L1).toInt();
+        song.bpm = std::max(0, o.value("bpm"_L1).toInt());
         song.bitRate = o.value("bitRate"_L1).toInt();
         song.bitDepth = o.value("bitDepth"_L1).toInt();
         song.samplingRate = o.value("samplingRate"_L1).toInt();
@@ -233,13 +239,21 @@ QList<Song> parseSongs(const QJsonValue &list, const QString &fallbackCover = {}
         song.albumId = o.value("albumId"_L1).toString();
         song.artistId = o.value("artistId"_L1).toString();
         song.artists = parseArtistRefs(o, "artists"_L1);
+        for (const QJsonValue &value : asList(o.value("albumArtists"_L1))) {
+            const QJsonObject a = value.toObject();
+            if (!a.value("name"_L1).toString().isEmpty())
+                song.albumArtists.append({a.value("id"_L1).toString(), a.value("name"_L1).toString()});
+        }
+        song.albumArtist = o.value("displayAlbumArtist"_L1).toString();
+        if (song.albumArtist.isEmpty() && !song.albumArtists.isEmpty())
+            song.albumArtist = song.albumArtists.constFirst().name;
         song.track = o.value("track"_L1).toInt();
         song.disc = o.value("discNumber"_L1).toInt();
         song.year = o.value("year"_L1).toInt();
         song.size = o.value("size"_L1).toInteger();
         song.playCount = o.value("playCount"_L1).toInt();
         song.comment = o.value("comment"_L1).toString().trimmed();
-        song.genre = parseGenres(o);
+        song.genres = parseGenres(o);
         song.created = parseDate(o.value("created"_L1));
         song.played = parseDate(o.value("played"_L1));
         songs.append(song);
@@ -273,7 +287,8 @@ Playlist parsePlaylistObject(const QJsonObject &o)
             o.value("coverArt"_L1).toString(),
             o.value("songCount"_L1).toInt(),
             o.value("duration"_L1).toInt(),
-            parseDate(o.value("changed"_L1))};
+            parseDate(o.value("changed"_L1)),
+            o.value("readonly"_L1).toBool()};
 }
 
 } // namespace
@@ -386,6 +401,37 @@ SearchResult parseSearch(const QJsonObject &body)
     return {parseArtistList(o.value("artist"_L1)), parseAlbums(o.value("album"_L1)), parseSongs(o.value("song"_L1))};
 }
 
+QList<RadioStation> parseRadioStations(const QJsonObject &body)
+{
+    QList<RadioStation> stations;
+    const QJsonObject root = body.value("internetRadioStations"_L1).toObject();
+    for (const QJsonValue &value : asList(root.value("internetRadioStation"_L1))) {
+        const QJsonObject o = value.toObject();
+        const QString id = o.value("id"_L1).toString();
+        const QString name = o.value("name"_L1).toString().trimmed();
+        const QString rawUrl = o.value("streamUrl"_L1).toString().trimmed();
+        const QUrl streamUrl(rawUrl, QUrl::StrictMode);
+        if (id.isEmpty() || name.isEmpty() || !isHttpStreamUrl(streamUrl))
+            continue;
+        QString home = o.value("homePageUrl"_L1).toString().trimmed();
+        if (!home.isEmpty() && !isHttpStreamUrl(QUrl(home, QUrl::StrictMode)))
+            home.clear();
+        stations.append({id, name, streamUrl.toString(QUrl::FullyEncoded), home});
+    }
+    return stations;
+}
+
+bool isRadioId(const QString &id)
+{
+    return id.startsWith("radio:"_L1);
+}
+
+bool isHttpStreamUrl(const QUrl &url)
+{
+    const QString scheme = url.scheme().toLower();
+    return url.isValid() && (scheme == "http"_L1 || scheme == "https"_L1) && !url.host().isEmpty();
+}
+
 int parseSongCount(const QJsonObject &body)
 {
     return body.value("scanStatus"_L1).toObject().value("count"_L1).toInt(-1);
@@ -471,6 +517,8 @@ SubsonicClient::SubsonicClient(Credentials credentials, QNetworkAccessManager *n
     , m_credentials(std::move(credentials))
     , m_network(network)
 {
+    m_parser.setObjectName(u"subsonic parser"_s);
+    m_parser.setMaxThreadCount(1);
 }
 
 QString SubsonicClient::cacheKey() const
@@ -584,8 +632,23 @@ template <typename T>
 void SubsonicClient::fetch(const QString &endpoint, const QUrlQuery &params, T (*parse)(const QJsonObject &),
                            Done<T> done)
 {
-    callJson(endpoint, params, [parse, done = std::move(done)](const ApiResult &result) {
-        done(result.ok() ? parse(result.body) : T{}, result.error);
+    QNetworkReply *reply = get(endpoint, params);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, parse, done = std::move(done)]() mutable {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+            return done(T{}, networkErrorText(reply));
+        // A page of 500 songs is 5 ms or more of JSON, a large playlist several frames. The answer
+        // is dropped when this client goes first.
+        QPromise<std::pair<T, QString>> promise;
+        promise.future().then(this, [done = std::move(done)](std::pair<T, QString> answer) {
+            done(std::move(answer.first), std::move(answer.second));
+        });
+        m_parser.start([promise = std::move(promise), json = reply->readAll(), parse]() mutable {
+            promise.start();
+            const ApiResult result = subsonic::parseEnvelope(json);
+            promise.addResult(std::pair{result.ok() ? parse(result.body) : T{}, result.error});
+            promise.finish();
+        });
     });
 }
 
@@ -653,6 +716,11 @@ void SubsonicClient::playlist(const QString &id, Done<PlaylistWithSongs> done)
     fetch(u"getPlaylist"_s, QUrlQuery{{u"id"_s, id}}, &subsonic::parsePlaylist, std::move(done));
 }
 
+void SubsonicClient::radioStations(Done<QList<RadioStation>> done)
+{
+    fetch(u"getInternetRadioStations"_s, {}, &subsonic::parseRadioStations, std::move(done));
+}
+
 void SubsonicClient::searchSongs(const QString &query, int size, int offset, Done<QList<Song>> done)
 {
     const QUrlQuery params{{u"query"_s, query},
@@ -704,13 +772,53 @@ void SubsonicClient::savePlayQueue(const QStringList &ids, const QString &curren
         params.addQueryItem(u"current"_s, current);
         params.addQueryItem(u"position"_s, QString::number(std::max<qint64>(0, positionMs)));
     }
-    QNetworkReply *reply = m_formPost ? post(u"savePlayQueue"_s, params) : get(u"savePlayQueue"_s, params);
+    send(u"savePlayQueue"_s, params, std::move(done));
+}
+
+void SubsonicClient::send(const QString &endpoint, const QUrlQuery &params, std::function<void(QString)> done)
+{
+    QNetworkReply *reply = m_formPost ? post(endpoint, params) : get(endpoint, params);
     connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError)
             return done(networkErrorText(reply));
         done(subsonic::parseEnvelope(reply->readAll()).error);
     });
+}
+
+void SubsonicClient::createPlaylist(const QString &name, const QStringList &songIds, Done<Playlist> done)
+{
+    QUrlQuery params{{u"name"_s, name}};
+    for (const QString &id : songIds)
+        params.addQueryItem(u"songId"_s, id);
+    QNetworkReply *reply = m_formPost ? post(u"createPlaylist"_s, params) : get(u"createPlaylist"_s, params);
+    connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+            return done({}, networkErrorText(reply));
+        const ApiResult result = subsonic::parseEnvelope(reply->readAll());
+        if (!result.error.isEmpty())
+            return done({}, result.error);
+        done(subsonic::parsePlaylist(result.body).playlist, {});
+    });
+}
+
+void SubsonicClient::updatePlaylist(const QString &id, const QString &name, const QStringList &addIds,
+                                    const QList<int> &removeIndexes, std::function<void(QString)> done)
+{
+    QUrlQuery params{{u"playlistId"_s, id}};
+    if (!name.isEmpty())
+        params.addQueryItem(u"name"_s, name);
+    for (int index : removeIndexes)
+        params.addQueryItem(u"songIndexToRemove"_s, QString::number(index));
+    for (const QString &song : addIds)
+        params.addQueryItem(u"songIdToAdd"_s, song);
+    send(u"updatePlaylist"_s, params, std::move(done));
+}
+
+void SubsonicClient::deletePlaylist(const QString &id, std::function<void(QString)> done)
+{
+    send(u"deletePlaylist"_s, QUrlQuery{{u"id"_s, id}}, std::move(done));
 }
 
 void SubsonicClient::setStarred(Item item, const QString &id, bool starred, std::function<void(QString)> done)

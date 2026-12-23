@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -50,7 +51,8 @@ struct Album {
     // OpenSubsonic: each album artist, for one link each. At least the one of `artist` when it
     // has an id.
     QList<ArtistRef> artists;
-    QString genre;
+    // Every genre, the main one first (OpenSubsonic genres, else the classic genre).
+    QStringList genres;
     int songCount = 0;
     int duration = 0; // seconds
     int playCount = 0;
@@ -73,6 +75,7 @@ struct Song {
     QString coverArt;
     QString suffix;
     int duration = 0;     // seconds
+    int bpm = 0;          // OpenSubsonic
     int bitRate = 0;      // kbit/s
     int bitDepth = 0;     // OpenSubsonic
     int samplingRate = 0; // Hz, OpenSubsonic
@@ -81,14 +84,17 @@ struct Song {
     QString artistId;
     // OpenSubsonic: each artist of the song. At least the one of `artist` when it has an id.
     QList<ArtistRef> artists;
+    // OpenSubsonic: the album's artists, and their names as one line; empty on other servers.
+    QList<ArtistRef> albumArtists;
+    QString albumArtist;
     int track = 0;
     int disc = 0;
     int year = 0;
     qint64 size = 0; // bytes
     int playCount = 0;
     QString comment;
-    // Every genre, joined with commas (OpenSubsonic genres, else the classic genre).
-    QString genre;
+    // Every genre, the main one first (OpenSubsonic genres, else the classic genre).
+    QStringList genres;
     // When the server first saw the file.
     QDateTime created;
     // When the user last played it; invalid when never (OpenSubsonic).
@@ -112,6 +118,19 @@ struct Playlist {
     int songCount = 0;
     int duration = 0; // seconds
     QDateTime changed;
+    // Navidrome: the user may not change it (another user's public playlist).
+    bool readonly = false;
+
+    bool operator==(const Playlist &) const = default;
+};
+
+struct RadioStation {
+    QString id;
+    QString name;
+    QString streamUrl;
+    QString homePageUrl;
+
+    bool operator==(const RadioStation &) const = default;
 };
 
 struct AlbumWithSongs {
@@ -221,6 +240,11 @@ QList<Song> parseSimilarSongs(const QJsonObject &body);
 Starred parseStarred(const QJsonObject &body);
 QList<Playlist> parsePlaylists(const QJsonObject &body);
 PlaylistWithSongs parsePlaylist(const QJsonObject &body);
+QList<RadioStation> parseRadioStations(const QJsonObject &body);
+// True for synthetic ids assigned to internet radio streams ("radio:<id>").
+bool isRadioId(const QString &id);
+// Only plain http/https URLs with a host are allowed for external radio streams.
+bool isHttpStreamUrl(const QUrl &url);
 // search3: the songs only.
 QList<Song> parseSearchSongs(const QJsonObject &body);
 SearchResult parseSearch(const QJsonObject &body);
@@ -283,6 +307,16 @@ public:
     void starred(Done<Starred> done);
     void playlists(Done<QList<Playlist>> done);
     void playlist(const QString &id, Done<PlaylistWithSongs> done);
+    void radioStations(Done<QList<RadioStation>> done);
+    // createPlaylist: a new playlist of the user's with `songIds`. The answer is the new playlist
+    // (Subsonic 1.14 and later); an older server sends none, and its id is empty.
+    void createPlaylist(const QString &name, const QStringList &songIds, Done<Playlist> done);
+    // updatePlaylist: renames it when `name` is not empty, removes the songs at `removeIndexes`
+    // (their places before the change) and appends `addIds`. Sent as a POST form when the server
+    // takes one: an album's worth of ids makes a long URL.
+    void updatePlaylist(const QString &id, const QString &name, const QStringList &addIds,
+                        const QList<int> &removeIndexes, std::function<void(QString error)> done);
+    void deletePlaylist(const QString &id, std::function<void(QString error)> done);
     // One page of songs from search3. An empty query lists every song (Navidrome, gonic).
     void searchSongs(const QString &query, int size, int offset, Done<QList<Song>> done);
     // search3 for the search palette: up to `artists`, `albums` and `songs` of each.
@@ -313,9 +347,12 @@ public:
 private:
     QNetworkReply *get(const QString &endpoint, const QUrlQuery &params);
     QNetworkReply *post(const QString &endpoint, const QUrlQuery &params);
+    // A POST form when the server takes one, else a GET; done with the envelope's error.
+    void send(const QString &endpoint, const QUrlQuery &params, std::function<void(QString error)> done);
     void callJson(const QString &endpoint, const QUrlQuery &params,
                   std::function<void(ApiResult)> done);
-    // callJson with the body parsed by `parse`; an error leaves the value default-constructed.
+    // A GET whose body `parse` reads on m_parser's thread, done on this one; an error leaves the value
+    // default-constructed.
     template <typename T>
     void fetch(const QString &endpoint, const QUrlQuery &params, T (*parse)(const QJsonObject &),
                Done<T> done);
@@ -323,6 +360,8 @@ private:
     Credentials m_credentials;
     QNetworkAccessManager *m_network;
     bool m_formPost = false;
+    // One thread, so answers are done in the order they arrived.
+    QThreadPool m_parser;
 };
 
 QString networkErrorText(QNetworkReply *reply);

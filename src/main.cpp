@@ -1,5 +1,6 @@
 #include "coverprovider.h"
 #include "library.h"
+#include "logfile.h"
 #include "player.h"
 #include "session.h"
 #include "subsonic.h"
@@ -10,6 +11,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSysInfo>
 #include <QThreadPool>
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
@@ -19,6 +21,8 @@
 
 #ifdef Q_OS_LINUX
 #include "mpris.h"
+#elif defined(Q_OS_WIN)
+#include "smtc.h"
 #endif
 
 Q_IMPORT_QML_PLUGIN(LegatoPlugin)
@@ -74,6 +78,10 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationVersion(QStringLiteral(LEGATO_VERSION));
     // The Wayland app id and the name of the .desktop file.
     QGuiApplication::setDesktopFileName(u"io.github.eeegoloauq.legato"_s);
+    legato::LogFile::install();
+    // The first line of a report.
+    qInfo("Legato %s, Qt %s, %s, %s", LEGATO_VERSION, qVersion(), qUtf8Printable(QSysInfo::prettyProductName()),
+          qUtf8Printable(QGuiApplication::platformName()));
     // The QML imports QtQuick.Controls.Basic by name. Controls that Qt creates itself, such as the
     // attached ToolTip, go through the generic QtQuick.Controls import, which would otherwise pick
     // the platform's style.
@@ -140,6 +148,10 @@ int main(int argc, char *argv[])
             window->requestActivate();
         });
     }
+#elif defined(Q_OS_WIN)
+    // Destroyed before the engine, which owns the player.
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    auto smtc = std::make_unique<legato::Smtc>(player, library->covers(), window);
 #endif
 
     const int code = app.exec();

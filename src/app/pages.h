@@ -49,6 +49,8 @@ protected:
     // Forgets what the previous server sent.
     virtual void clear() {}
     virtual void onStarChanged(const QString &id, bool starred) = 0;
+    // A playlist's songs or name changed.
+    virtual void onPlaylistChanged(const QString &) {}
 
     Library *library() const { return m_library; }
     SubsonicClient *client() const;
@@ -137,7 +139,8 @@ public:
     QVariantList artists() const { return artistList(m_album.artists); }
     QString coverArt() const { return m_album.coverArt; }
     int year() const { return m_album.year; }
-    QString genre() const { return m_album.genre; }
+    // The main genre: the header has room for one, Get info lists them all.
+    QString genre() const { return m_album.genres.value(0); }
     QString quality() const;
     QString comment() const { return m_comment; }
     QString summary() const;
@@ -195,6 +198,8 @@ class ArtistDetails : public LibraryQuery
     // Newest first.
     Q_PROPERTY(legato::AlbumModel *albums READ albums CONSTANT)
     Q_PROPERTY(legato::AlbumModel *singles READ singles CONSTANT)
+    // Other artists' albums with songs of this artist (features, guest spots), newest first.
+    Q_PROPERTY(legato::AlbumModel *appearsOn READ appearsOn CONSTANT)
     // The user's most played songs of the artist, else the most popular ones Last.fm knows.
     Q_PROPERTY(legato::SongModel *topSongs READ topSongs CONSTANT)
     // Play and Shuffle work once every album's songs are here.
@@ -203,6 +208,8 @@ class ArtistDetails : public LibraryQuery
 public:
     // How many top songs the page shows: a 3 by 3 grid.
     static constexpr int TopCount = 9;
+    // The most songs search3 gives at once; an artist on more than this many songs may miss some.
+    static constexpr int AppearancesSearched = 500;
 
     explicit ArtistDetails(QObject *parent = nullptr);
 
@@ -214,6 +221,7 @@ public:
     QVariantMap latest() const { return m_latest; }
     AlbumModel *albums() { return &m_albums; }
     AlbumModel *singles() { return &m_singles; }
+    AlbumModel *appearsOn() { return &m_appearsOn; }
     SongModel *topSongs() { return &m_top; }
     bool songsReady() const { return m_songsReady; }
 
@@ -233,12 +241,16 @@ protected:
 private:
     void loadSongs(QList<Album> releases);
     void chooseTopSongs();
+    // Subsonic has no call for these: search3 finds the songs that name the artist, and the albums
+    // of those that are not the artist's own make the list.
+    void findAppearances(const QList<Album> &own);
 
     QString m_id;
     Artist m_artist;
     QVariantMap m_latest;
     AlbumModel m_albums;
     AlbumModel m_singles;
+    AlbumModel m_appearsOn;
     SongModel m_top;
     // Album by album, in the order of `releases` given to loadSongs.
     QList<QList<Song>> m_songs;
@@ -324,12 +336,15 @@ class PlaylistDetails : public LibraryQuery
     // "Updated 3 March 2026", or empty when the server does not say.
     Q_PROPERTY(QString updated READ updated NOTIFY changed)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
+    // The user's own: songs can be removed, and it can be renamed and deleted.
+    Q_PROPERTY(bool editable READ editable NOTIFY changed)
     Q_PROPERTY(legato::SongModel *songs READ songs CONSTANT)
 
 public:
     using LibraryQuery::LibraryQuery;
 
     QString playlistId() const { return m_id; }
+    bool editable() const;
     void setPlaylistId(const QString &id);
     QString name() const { return m_playlist.name; }
     QString comment() const { return m_playlist.comment; }
@@ -348,6 +363,7 @@ protected:
     bool canFetch() const override { return !m_id.isEmpty(); }
     void clear() override;
     void onStarChanged(const QString &id, bool starred) override { m_songs.setStarred(id, starred); }
+    void onPlaylistChanged(const QString &id) override;
 
 private:
     QString m_id;
@@ -426,9 +442,12 @@ class SearchResults : public LibraryQuery
 
 public:
     static constexpr int TypingMs = 150;
-    static constexpr int Artists = 4;
-    static constexpr int Albums = 5;
-    static constexpr int Songs = 8;
+    // A few of each, so the dropdown stays short: what the user wants is near the top, and a
+    // longer query narrows it further.
+    static constexpr int Artists = 3;
+    static constexpr int Albums = 4;
+    static constexpr int Songs = 5;
+    static constexpr int Playlists = 3;
 
     explicit SearchResults(QObject *parent = nullptr);
 

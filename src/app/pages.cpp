@@ -6,6 +6,7 @@
 
 #include <QLocale>
 #include <QQmlEngine>
+#include <QSet>
 
 #include <algorithm>
 
@@ -43,13 +44,16 @@ QString songSummary(const QList<Song> &songs, bool format)
         return {};
     qint64 seconds = 0;
     qint64 bytes = 0;
+    bool allDurationsKnown = true;
     for (const Song &song : songs) {
+        allDurationsKnown &= song.duration > 0;
         seconds += song.duration;
         bytes += song.size;
     }
     const qsizetype count = songs.size();
     QString text = count == 1 ? QObject::tr("1 song") : QObject::tr("%1 songs").arg(count);
-    text += u", "_s + durationText(seconds);
+    if (allDurationsKnown)
+        text += u", "_s + durationText(seconds);
     if (bytes > 0)
         text += u", "_s + QLocale().formattedDataSize(bytes, 0, QLocale::DataSizeSIFormat);
     if (format) {
@@ -72,6 +76,7 @@ void LibraryQuery::componentComplete()
         reload();
     });
     connect(m_library, &Library::starChanged, this, &LibraryQuery::onStarChanged);
+    connect(m_library, &Library::playlistChanged, this, &LibraryQuery::onPlaylistChanged);
     reload();
 }
 
@@ -140,8 +145,12 @@ void AlbumList::fetchPage(int offset)
     client()->albumList(m_type, size, offset, guard([this, offset, size](const QList<Album> &page, const QString &error) {
         if (!error.isEmpty())
             return finish(error);
-        // The first page replaces the old list at once, so Random's refresh never shows it empty.
-        if (offset == 0)
+        // The first page replaces the old list at once, so Random's refresh never shows it empty. A
+        // row of Home updates in place: Recently played, asked again after a listen, keeps its
+        // covers and its scroll position where they did not change.
+        if (offset == 0 && m_limit > 0)
+            m_model.sync(page);
+        else if (offset == 0)
             m_model.set(page);
         else
             m_model.append(page);
@@ -278,7 +287,39 @@ void ArtistDetails::fetch()
         }
         emit changed();
         finish();
+        findAppearances(releases);
         loadSongs(std::move(releases));
+    }));
+}
+
+void ArtistDetails::findAppearances(const QList<Album> &own)
+{
+    QSet<QString> owned;
+    for (const Album &album : own)
+        owned.insert(album.id);
+    client()->searchSongs(m_artist.name, AppearancesSearched, 0, guard([this, owned](const QList<Song> &songs, const QString &) {
+        // A failed search leaves the row out, as an empty one.
+        QList<Album> albums;
+        QSet<QString> seen = owned;
+        for (const Song &song : songs) {
+            const bool sings = song.artistId == m_id
+                || std::any_of(song.artists.cbegin(), song.artists.cend(), [this](const ArtistRef &a) { return a.id == m_id; });
+            if (!sings || song.albumId.isEmpty() || seen.contains(song.albumId))
+                continue;
+            seen.insert(song.albumId);
+            Album album;
+            album.id = song.albumId;
+            album.name = song.album;
+            album.coverArt = song.coverArt;
+            album.year = song.year;
+            album.artist = song.albumArtist;
+            album.artists = song.albumArtists;
+            if (!song.albumArtists.isEmpty())
+                album.artistId = song.albumArtists.constFirst().id;
+            albums.append(album);
+        }
+        std::stable_sort(albums.begin(), albums.end(), newerThan);
+        m_appearsOn.set(albums);
     }));
 }
 
@@ -335,6 +376,7 @@ void ArtistDetails::clear()
     m_latest.clear();
     m_albums.set({});
     m_singles.set({});
+    m_appearsOn.set({});
     m_top.set({});
     m_songs.clear();
     m_songsReady = false;
@@ -457,13 +499,24 @@ QString PlaylistDetails::summary() const
     return songSummary(m_songs.items(), false);
 }
 
+bool PlaylistDetails::editable() const
+{
+    return !m_playlist.id.isEmpty() && library() && library()->canEdit(m_playlist);
+}
+
+void PlaylistDetails::onPlaylistChanged(const QString &id)
+{
+    if (id == m_id)
+        reload();
+}
+
 void PlaylistDetails::fetch()
 {
     client()->playlist(m_id, guard([this](PlaylistWithSongs details, const QString &error) {
         if (!error.isEmpty())
             return finish(error);
         m_playlist = std::move(details.playlist);
-        m_songs.set(std::move(details.songs));
+        m_songs.sync(std::move(details.songs), /*refreshRetained=*/true);
         emit changed();
         finish();
     }));
@@ -563,9 +616,14 @@ void SearchResults::rebuild()
         for (const Song &song : std::as_const(m_found.songs))
             add(u"song"_s, tr("Songs"), song.id, song.title, {song.artist, song.album}, song.coverArt);
         if (library()) {
+            int playlists = 0;
             for (const Playlist &playlist : library()->playlists()->items()) {
-                if (playlist.name.contains(query, Qt::CaseInsensitive))
+                if (playlists == Playlists)
+                    break;
+                if (playlist.name.contains(query, Qt::CaseInsensitive)) {
                     add(u"playlist"_s, tr("Playlists"), playlist.id, playlist.name, {}, playlist.coverArt);
+                    ++playlists;
+                }
             }
         }
     }

@@ -1,9 +1,9 @@
 import QtQuick
-import QtQuick.Effects
 import Legato
 
 // Generated cover: soft color blobs with the name set large in white (docs/design.md, "Generated
-// covers"). `live` covers drift while `active` (on screen); small covers stay still.
+// covers"). `live` covers drift while `active` (on screen) and visible; small covers stay still. A stopped
+// drift starts again from the beginning, unseen.
 Item {
     id: root
 
@@ -11,12 +11,14 @@ Item {
     property list<color> colors: ["#5a52d6", "#ff7eb3", "#ffb86b"]
     property bool live: false
     property bool active: true
+    // Multiplier on the drift speed (e.g. scaled by BPM in the full-screen player).
+    property real speed: 1.0
     property real radius: Theme.radiusCard
     property bool shadow: true
 
     readonly property int labelSize: Math.round(Math.max(18, Math.min(30, width * 0.12)))
 
-    RectangularShadow {
+    Shadow {
         anchors.fill: blobs
         visible: root.shadow && Theme.shadowsOn
         radius: root.radius
@@ -39,13 +41,13 @@ Item {
         anchors.fill: parent
         fragmentShader: "qrc:/qt/qml/Legato/shaders/blobs.frag.qsb"
 
-        NumberAnimation on phase {
-            from: 0
-            to: 2 * Math.PI
-            duration: Theme.driftMs
-            loops: Animation.Infinite
-            running: root.live
-            paused: !root.active || !Theme.animationsOn
+        FrameAnimation {
+            // Stopped when not visible or with reduced motion: costs nothing unseen.
+            running: root.live && root.active && root.visible && Theme.animationsOn && root.speed > 0
+            onTriggered: {
+                const step = Math.min(frameTime, 0.1) * (2 * Math.PI / (Theme.driftMs / 1000.0)) * root.speed
+                blobs.phase = (blobs.phase + step) % (2 * Math.PI)
+            }
         }
     }
 

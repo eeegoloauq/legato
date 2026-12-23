@@ -1,6 +1,7 @@
 #include "models.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -24,6 +25,61 @@ QVariantList artistList(const QList<ArtistRef> &artists)
     for (const ArtistRef &artist : artists)
         out.append(QVariantMap{{u"id"_s, artist.id}, {u"name"_s, artist.name}});
     return out;
+}
+
+LyricsModel::LyricsModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+QVariant LyricsModel::data(const QModelIndex &index, int role) const
+{
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid))
+        return {};
+    const LyricLine &line = m_lines.at(index.row());
+    switch (role) {
+    case TimeRole:
+        return line.start < 0 ? -1.0 : line.start / 1000.0;
+    case TextRole:
+        return line.text;
+    case EndTimeRole:
+        return m_synced && index.row() + 1 < m_lines.size() ? m_lines.at(index.row() + 1).start / 1000.0 : -1.0;
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> LyricsModel::roleNames() const
+{
+    // "lyric": a delegate that is a button has a "text" of its own.
+    return {{TimeRole, "time"}, {TextRole, "lyric"}, {EndTimeRole, "endTime"}};
+}
+
+void LyricsModel::set(const Lyrics &lyrics)
+{
+    beginResetModel();
+    m_lines = lyrics.lines;
+    m_synced = lyrics.synced;
+    endResetModel();
+    emit countChanged();
+}
+
+void LyricsModel::clear()
+{
+    if (m_lines.isEmpty())
+        return;
+    set({});
+}
+
+int LyricsModel::lineAt(double seconds) const
+{
+    if (!m_synced)
+        return -1;
+    const auto ms = qint64(std::floor(seconds * 1000));
+    // Synced lines are in time order.
+    const auto after = std::upper_bound(m_lines.cbegin(), m_lines.cend(), ms,
+                                        [](qint64 t, const LyricLine &line) { return t < line.start; });
+    return int(after - m_lines.cbegin()) - 1;
 }
 
 ListModel::ListModel(QObject *parent)
@@ -119,6 +175,8 @@ QVariant SongModel::data(const QModelIndex &index, int role) const
         return subsonic::qualityLabel(song);
     case StarredRole:
         return song.starred;
+    case PlayCountRole:
+        return song.playCount;
     }
     return {};
 }
@@ -129,7 +187,8 @@ QHash<int, QByteArray> SongModel::roleNames() const
             {ArtistIdRole, "artistId"}, {ArtistsRole, "artists"}, {AlbumRole, "album"},
             {AlbumIdRole, "albumId"}, {CoverArtRole, "coverArt"}, {DurationRole, "duration"},
             {TrackRole, "track"},    {DiscRole, "disc"},         {DiscHeaderRole, "discHeader"},
-            {YearRole, "year"},      {QualityRole, "quality"},   {StarredRole, "starred"}};
+            {YearRole, "year"},      {QualityRole, "quality"},   {StarredRole, "starred"},
+            {PlayCountRole, "playCount"}};
 }
 
 void SongModel::setStarred(const QString &id, bool starred)
@@ -190,6 +249,8 @@ QVariant PlaylistModel::data(const QModelIndex &index, int role) const
         return playlist.songCount;
     case HueRole:
         return hueOf(playlist.id);
+    case EditableRole:
+        return !playlist.readonly;
     }
     return {};
 }
@@ -197,7 +258,32 @@ QVariant PlaylistModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> PlaylistModel::roleNames() const
 {
     return {{IdRole, "playlistId"}, {NameRole, "name"}, {CommentRole, "comment"}, {OwnerRole, "owner"},
-            {CoverArtRole, "coverArt"}, {SongCountRole, "songCount"}, {HueRole, "hue"}};
+            {CoverArtRole, "coverArt"}, {SongCountRole, "songCount"}, {HueRole, "hue"},
+            {EditableRole, "editable"}};
+}
+
+QVariant RadioStationModel::data(const QModelIndex &index, int role) const
+{
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid))
+        return {};
+    const RadioStation &station = at(index.row());
+    switch (role) {
+    case IdRole:
+        return station.id;
+    case NameRole:
+        return station.name;
+    case StreamUrlRole:
+        return station.streamUrl;
+    case HomePageUrlRole:
+        return station.homePageUrl;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> RadioStationModel::roleNames() const
+{
+    return {{IdRole, "stationId"}, {NameRole, "name"}, {StreamUrlRole, "streamUrl"},
+            {HomePageUrlRole, "homePageUrl"}};
 }
 
 // SongFilter
@@ -246,6 +332,23 @@ void SongFilter::setText(const QString &text)
 int SongFilter::sourceRow(int row) const
 {
     return mapToSource(index(row, 0)).row();
+}
+
+QVariantList SongFilter::firstMatches(int count) const
+{
+    QVariantList out;
+    if (!m_songs || !active())
+        return out;
+    for (int row = 0; row < std::min(count, rowCount()); ++row) {
+        const int source = sourceRow(row);
+        const Song &song = m_songs->at(source);
+        out.append(QVariantMap{{u"row"_s, source},
+                               {u"songId"_s, song.id},
+                               {u"title"_s, song.title},
+                               {u"artist"_s, song.artist},
+                               {u"coverArt"_s, song.coverArt}});
+    }
+    return out;
 }
 
 QVariant SongFilter::data(const QModelIndex &index, int role) const

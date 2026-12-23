@@ -1,5 +1,8 @@
 #include "mixanalyzer.h"
 
+#include "diskcache.h"
+#include "mpvoptions.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -10,7 +13,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <utility>
+#include <vector>
 
 #include <mpv/client.h>
 
@@ -41,8 +46,7 @@ MixAnalyzer::MixAnalyzer(QObject *parent)
             qWarning("automix: %s took too long", qPrintable(m_current.songId));
             std::exchange(m_current.done, {})({});
         }
-        const char *argv[] = {"stop", nullptr};
-        mpv_command_async(m_mpv, 0, argv);
+        command({"stop"});
     });
 }
 
@@ -52,6 +56,13 @@ MixAnalyzer::~MixAnalyzer()
         mpv_set_wakeup_callback(m_mpv, nullptr, nullptr);
         mpv_terminate_destroy(m_mpv);
     }
+}
+
+void MixAnalyzer::command(std::initializer_list<const char *> args)
+{
+    std::vector<const char *> argv(args);
+    argv.push_back(nullptr);
+    mpv_command_async(m_mpv, 0, argv.data());
 }
 
 bool MixAnalyzer::ensureMpv()
@@ -64,14 +75,9 @@ bool MixAnalyzer::ensureMpv()
     if (!m_mpv)
         return false;
     const auto option = [this](const char *name, const char *value) { mpv_set_option_string(m_mpv, name, value); };
-    option("vid", "no");
-    option("audio-display", "no");
-    option("terminal", "no");
-    option("config", "no");
-    option("load-scripts", "no");
-    option("ytdl", "no");
-    option("input-default-bindings", "no");
-    option("idle", "yes");
+    mpvoptions::setCommon(m_mpv);
+    // Reads the part it measures and nothing more: a cache would read the rest of the file ahead.
+    option("cache", "no");
     // Written to a file as fast as it decodes, in a format read back without a header.
     option("ao", "pcm");
     option("ao-pcm-waveheader", "no");
@@ -81,7 +87,6 @@ bool MixAnalyzer::ensureMpv()
     // Closes the file at the end of each part, before mpv reports the end.
     option("gapless-audio", "no");
     option("network-timeout", "15");
-    option("user-agent", qPrintable(u"Legato/%1"_s.arg(QCoreApplication::applicationVersion())));
     mpv_request_log_messages(m_mpv, "error");
     if (mpv_initialize(m_mpv) < 0) {
         mpv_terminate_destroy(m_mpv);
@@ -128,14 +133,15 @@ void MixAnalyzer::startNext()
         m_busy = true;
         const QString file = m_tmp.filePath(u"part.pcm"_s);
         QFile::remove(file);
-        mpv_set_property_string(m_mpv, "ao-pcm-file", qPrintable(file));
+        const QByteArray path = file.toUtf8();
         const bool tail = m_current.part == Part::Tail;
         const QByteArray from = tail ? QByteArray::number(-automix::TailSeconds) : "none"_ba;
         const QByteArray to = tail ? "none"_ba : QByteArray::number(automix::HeadSeconds);
-        mpv_set_property_string(m_mpv, "start", from.constData());
-        mpv_set_property_string(m_mpv, "end", to.constData());
-        const char *argv[] = {"loadfile", m_current.url.constData(), "replace", nullptr};
-        mpv_command_async(m_mpv, 0, argv);
+        // Async, as a synchronous set waits for mpv's core; mpv runs them in the order given.
+        command({"set", "ao-pcm-file", path.constData()});
+        command({"set", "start", from.constData()});
+        command({"set", "end", to.constData()});
+        command({"loadfile", m_current.url.constData(), "replace"});
         m_timeout.start();
     }
 }
@@ -212,6 +218,7 @@ automix::Part MixAnalyzer::readCache(const QString &songId, Part part) const
     QFile file(cachePath(songId, part));
     if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
         return {};
+    diskcache::markUsed(file.fileName());
     const QByteArray bytes = file.readAll();
     if (bytes.size() < 3 || bytes.at(0) != CacheFormat || (bytes.size() - 1) % 2 != 0)
         return {};

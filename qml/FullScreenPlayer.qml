@@ -1,27 +1,39 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import QtQuick.Layouts
 import Legato
 
-// The full-screen player (docs/design.md, "Full-screen player"): drifting blobs in the cover's
-// colors. The cover and controls sit on the left and the lyrics or Up Next on the right, as the two
-// buttons by the volume choose; with neither, or lyrics chosen for a song without them, everything
-// is centered. Esc or the X closes it.
+// The full-screen player (docs/design.md, "Full-screen player"): layered blurred artwork drifting
+// calmly behind everything (falling back to palette blobs when there is no cover). The cover and
+// controls sit on the left and the lyrics or Up Next on the right, as the two buttons by the volume
+// choose; with neither, or lyrics chosen for a song without them, everything is centered. Esc or
+// the X closes it.
 Rectangle {
     id: root
 
     signal closed()
 
+    // 0 closed, 1 open; driven by Main during open/close transitions.
+    property real reveal: 1
+
     readonly property list<color> colors: Player.palette.length === 3 ? Player.palette : ["#5a52d6", "#ff7eb3", "#3fc1c9"]
     // What the right side shows: "lyrics", "queue" or "" (nothing), remembered across runs.
     property string side: "lyrics"
-    readonly property bool lyricsShown: side === "lyrics" && Player.lyrics.length > 0
+    readonly property bool lyricsShown: side === "lyrics" && Player.lyrics.count > 0
     readonly property bool sideShown: lyricsShown || side === "queue"
     readonly property color dim: Qt.rgba(1, 1, 1, 0.62)
     // How long the picture takes to turn to a new song: as long as the change when two songs mix.
     // Set as the song changes, so it holds while the colors turn (they come a moment later).
     property int turnMs: Theme.normalMs * 2
+    readonly property real dimming: {
+        const linear = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        const luminance = c => 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        const brightest = Math.max(luminance(colors[0]), luminance(colors[1]), luminance(colors[2]))
+        // White reads at 4.5:1 on a luminance up to 0.183. Black at alpha a scales the channels by
+        // 1 - a, so the luminance by about (1 - a)^2.2.
+        const needed = brightest > 0.183 ? 1 - Math.pow(0.183 / brightest, 1 / 2.2) : 0
+        return Math.max(0.22, Math.min(0.62, needed))
+    }
     property color color1: colors[0]
     property color color2: colors[1]
     property color color3: colors[2]
@@ -54,45 +66,64 @@ Rectangle {
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
     }
 
-    color: "#0d0d11"
+    color: "transparent"
     focus: true
-    Keys.onEscapePressed: root.closed()
 
     // The window has no title bar here: the background moves it, a double click maximizes it. (Main
-    // hides what is under the player, so nothing there can be clicked.)
-    MouseArea {
+    // hides what is under the player once fully open, so nothing there can be clicked.)
+    WindowDragArea {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
-
-        DragHandler {
-            target: null
-            onActiveChanged: if (active) root.Window.window.startSystemMove()
-        }
-
-        TapHandler {
-            acceptedButtons: Qt.LeftButton
-            onDoubleTapped: {
-                const window = root.Window.window
-                window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
-            }
-        }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        color: "#0d0d11"
+        opacity: root.reveal
+    }
+
+    // Fallback blobs shown only when there is no cover art or while the first cover decodes.
     GenCover {
         anchors.fill: parent
+        visible: !backdrop.fullyOpaque
         radius: 0
         shadow: false
         colors: [root.color1, root.color2, root.color3]
         live: true
-        opacity: 0.85
+        speed: Player.playing ? 0.55 : 0
+        opacity: 0.85 * root.reveal
     }
 
-    // Darkens the picture a little so white text always reads.
+    // Darkens the fallback blobs so white text reads at WCAG 4.5:1; the artwork backdrop handles
+    // its own per-pixel luminance cap directly in backdrop.frag.
     Rectangle {
         anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.22)
+        visible: !backdrop.fullyOpaque
+        color: Qt.rgba(0, 0, 0, root.dimming)
+        opacity: root.reveal
+
+        Behavior on color {
+            ColorAnimation { duration: root.turnMs }
+        }
     }
+
+    FullScreenBackdrop {
+        id: backdrop
+
+        anchors.fill: parent
+        coverArt: Player.hasSong ? Player.coverArt : ""
+        crossfadeMs: root.turnMs
+        playing: Player.playing
+        opacity: root.reveal
+    }
+
+    Item {
+        id: chrome
+
+        anchors.fill: parent
+        opacity: root.reveal
+        transform: Translate { y: (1 - root.reveal) * 32 }
 
     IconButton {
         x: 20
@@ -121,6 +152,7 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: root.sideShown ? parent.width * 0.48 : parent.width
+        scale: 0.94 + 0.06 * root.reveal
 
         Behavior on width {
             enabled: Theme.animationsOn
@@ -140,7 +172,7 @@ Rectangle {
                 Layout.preferredWidth: column.coverSize
                 Layout.preferredHeight: column.coverSize
 
-                RectangularShadow {
+                Shadow {
                     anchors.fill: parent
                     radius: 12
                     offset.y: 30
@@ -189,6 +221,7 @@ Rectangle {
                     Marquee {
                         Layout.fillWidth: true
                         text: Player.hasSong ? Player.title : qsTr("Not playing")
+                        running: Player.playing
                         color: "white"
                         font.pixelSize: 22
                         font.weight: Font.Bold
@@ -232,6 +265,12 @@ Rectangle {
                             enabled: Player.artists.length > 0
                             onTriggered: Library.instantMixFromPlaying()
                         }
+                        PlaylistSubmenu {
+                            kind: "song"
+                            itemId: Player.songId.startsWith("radio:") ? "" : Player.songId
+                            suggestion: Player.title
+                        }
+                        SleepTimerMenu {}
 
                         MenuDivider {}
 
@@ -250,6 +289,7 @@ Rectangle {
 
                         Action {
                             text: qsTr("Get Info")
+                            enabled: !Player.songId.startsWith("radio:")
                             onTriggered: Navigation.info("song", Player.songId)
                         }
                         Action {
@@ -271,7 +311,7 @@ Rectangle {
                 trackHeight: 5
                 fillColor: "white"
                 trackColor: Qt.rgba(1, 1, 1, 0.22)
-                enabled: Player.hasSong
+                enabled: Player.duration > 0 && Player.canSeek
                 Accessible.name: qsTr("Position")
                 onPressedChanged: {
                     if (!pressed)
@@ -284,7 +324,7 @@ Rectangle {
 
                 Binding on value {
                     when: !seek.pressed
-                    value: Player.position
+                    value: Player.duration > 0 ? Player.position : 0
                     restoreMode: Binding.RestoreNone
                 }
             }
@@ -320,7 +360,8 @@ Rectangle {
                     }
                 }
                 Text {
-                    text: "-" + root.clock(Player.duration - (seek.pressed ? seek.value : Player.position))
+                    text: Player.duration > 0
+                        ? "-" + root.clock(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
                     color: root.dim
                     font.pixelSize: 12
                     font.features: { "tnum": 1 }
@@ -413,7 +454,7 @@ Rectangle {
                 // right, and hides it again when it is showing.
                 IconButton {
                     Layout.leftMargin: 10
-                    visible: Player.lyrics.length > 0
+                    visible: Player.lyrics.count > 0
                     diameter: 34
                     glyph: "lyrics"
                     glyphSize: 20
@@ -482,5 +523,6 @@ Rectangle {
 
     WheelScroll {
         flickable: queue
+    }
     }
 }

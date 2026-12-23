@@ -1,6 +1,7 @@
 #include "library.h"
 
 #include "coverstore.h"
+#include "diskcache.h"
 #include "instantmix.h"
 #include "lyricsfinder.h"
 #include "player.h"
@@ -9,15 +10,24 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QLoggingCategory>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QStandardPaths>
+#include <QThreadPool>
+#include <QTimer>
+
+#include <algorithm>
 
 using namespace Qt::Literals::StringLiterals;
 
 namespace legato {
 
 namespace {
+
+Q_LOGGING_CATEGORY(lcCache, "legato.cache", QtInfoMsg)
 
 // Listens kept for a server that does not answer; the oldest go first.
 constexpr int MaxUnsent = 200;
@@ -39,6 +49,16 @@ QString lyricsRoot()
     return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/lyrics"_L1;
 }
 
+// Only the caches' own folders: the cache directory also holds Qt's shader caches, and on Windows
+// it is the settings' directory too.
+void trimCaches()
+{
+    QThreadPool::globalInstance()->start([roots = QStringList{coverRoot(), mixRoot(), lyricsRoot()}] {
+        if (const qint64 removed = diskcache::trim(roots))
+            qCInfo(lcCache, "removed %lld MB of least recently used files", removed >> 20);
+    });
+}
+
 } // namespace
 
 Library::Library(QObject *parent)
@@ -49,6 +69,13 @@ Library::Library(QObject *parent)
     , m_covers(new CoverStore(m_client, coverRoot(), this))
     , m_lyrics(new LyricsFinder(m_network, lyricsRoot(), this))
 {
+    // A minute after the start, out of the way of the first pages' covers, then every few hours for
+    // a player left open for days.
+    QTimer::singleShot(std::chrono::minutes(1), this, trimCaches);
+    auto *trimming = new QTimer(this);
+    trimming->setInterval(std::chrono::hours(6));
+    connect(trimming, &QTimer::timeout, this, trimCaches);
+    trimming->start();
 }
 
 Library::~Library() = default;
@@ -82,12 +109,17 @@ void Library::setServer(const Credentials &credentials)
     if (m_queueSync)
         m_queueSync->flush();
     ++m_generation;
+    m_playlistSongUpdates.clear();
     m_client->setCredentials(credentials);
     if (configured())
         m_covers->setDirectory(coverRoot() + m_client->cacheKey());
     if (m_player)
         m_player->setAnalysisDirectory(configured() ? mixRoot() + m_client->cacheKey() : QString());
     m_playlists.set({});
+    m_radioStations.set({});
+    m_radioLoading = false;
+    m_radioError.clear();
+    emit radioChanged();
     // They belong to the previous server's songs.
     m_unsent.clear();
     m_scrobbles.start({}, 0);
@@ -103,8 +135,198 @@ void Library::loadPlaylists()
         return;
     m_client->playlists([this, generation = m_generation](QList<Playlist> playlists, const QString &error) {
         // A failure keeps the list there was; the playlists page says what went wrong.
-        if (generation == m_generation && error.isEmpty())
-            m_playlists.set(std::move(playlists));
+        if (generation != m_generation || !error.isEmpty())
+            return;
+        for (Playlist &playlist : playlists)
+            playlist.readonly = !canEdit(playlist);
+        // Unchanged, the views keep their cards: a reset would build them all again.
+        if (playlists == m_playlists.items())
+            return;
+        m_playlists.set(std::move(playlists));
+    });
+}
+
+bool Library::canEdit(const Playlist &playlist) const
+{
+    // Navidrome lists other users' public playlists too, and marks them read only. Other servers
+    // only name the owner.
+    return !playlist.readonly && (playlist.owner.isEmpty() || playlist.owner == m_client->credentials().username);
+}
+
+void Library::songIdsOf(const QString &kind, const QString &id, std::function<void(QStringList, QString)> then)
+{
+    if (kind == "song"_L1)
+        return then({id}, {});
+    if (kind != "album"_L1)
+        return then({}, {});
+    m_client->album(id, [this, then = std::move(then), generation = m_generation](const AlbumWithSongs &album, const QString &error) {
+        if (generation != m_generation)
+            return;
+        if (!error.isEmpty())
+            return then({}, error);
+        QStringList ids;
+        for (const Song &song : album.songs)
+            ids.append(song.id);
+        then(std::move(ids), {});
+    });
+}
+
+void Library::loadPlaylistMembership(const QString &kind, const QString &id, QObject *context, QJSValue ready)
+{
+    if (!configured() || id.isEmpty() || !context || !ready.isCallable())
+        return;
+    songIdsOf(kind, id, [this, context = QPointer<QObject>(context), ready, generation = m_generation]
+              (const QStringList &ids, const QString &error) {
+        if (!context)
+            return;
+        if (!error.isEmpty())
+            return reportError(error);
+        if (ids.isEmpty())
+            return;
+        for (const Playlist &entry : m_playlists.items()) {
+            if (!canEdit(entry))
+                continue;
+            m_client->playlist(entry.id, [this, context, ready, ids, generation, playlistId = entry.id]
+                               (const PlaylistWithSongs &playlist, const QString &error) {
+                if (!context || generation != m_generation)
+                    return;
+                if (!error.isEmpty())
+                    return reportError(error);
+                QSet<QString> present;
+                for (const Song &song : playlist.songs)
+                    present.insert(song.id);
+                const bool member = std::all_of(ids.begin(), ids.end(), [&](const QString &id) {
+                    return present.contains(id);
+                });
+                ready.call({QJSValue(playlistId), QJSValue(member)});
+            });
+        }
+    });
+}
+
+bool Library::beginPlaylistSongUpdate(const QString &id)
+{
+    if (!configured() || id.isEmpty() || m_playlistSongUpdates.contains(id))
+        return false;
+    m_playlistSongUpdates.insert(id);
+    return true;
+}
+
+void Library::updatePlaylistSongs(const QString &id, const QStringList &added, const QList<int> &removed,
+                                  const QString &message)
+{
+    m_client->updatePlaylist(id, {}, added, removed, [this, id, message, generation = m_generation](const QString &error) {
+        if (generation != m_generation)
+            return;
+        m_playlistSongUpdates.remove(id);
+        if (!error.isEmpty())
+            return reportError(error);
+        if (!message.isEmpty())
+            emit notice(message);
+        emit playlistChanged(id);
+        loadPlaylists();
+    });
+}
+
+void Library::setPlaylistMembership(const QString &playlistId, const QString &kind, const QString &id, bool member)
+{
+    if (id.isEmpty() || !beginPlaylistSongUpdate(playlistId))
+        return;
+    songIdsOf(kind, id, [this, playlistId, member, generation = m_generation](const QStringList &ids, const QString &error) {
+        if (!error.isEmpty() || ids.isEmpty()) {
+            m_playlistSongUpdates.remove(playlistId);
+            if (!error.isEmpty())
+                reportError(error);
+            return;
+        }
+        // Resolve positions from the current contents, including duplicate occurrences.
+        m_client->playlist(playlistId, [this, playlistId, ids, member, generation]
+                           (const PlaylistWithSongs &playlist, const QString &error) {
+            if (generation != m_generation)
+                return;
+            if (!error.isEmpty() || !canEdit(playlist.playlist)) {
+                m_playlistSongUpdates.remove(playlistId);
+                return reportError(error.isEmpty() ? tr("This playlist is read only") : error);
+            }
+            QSet<QString> present;
+            QList<int> removed;
+            const QSet<QString> targets(ids.begin(), ids.end());
+            for (qsizetype index = playlist.songs.size(); index > 0; --index) {
+                const QString &songId = playlist.songs.at(index - 1).id;
+                present.insert(songId);
+                if (!member && targets.contains(songId))
+                    removed.append(int(index - 1));
+            }
+            QStringList added;
+            if (member) {
+                for (const QString &songId : ids) {
+                    if (present.contains(songId))
+                        continue;
+                    added.append(songId);
+                    present.insert(songId);
+                }
+            }
+            if (added.isEmpty() && removed.isEmpty()) {
+                m_playlistSongUpdates.remove(playlistId);
+                return;
+            }
+            const QString name = playlist.playlist.name;
+            updatePlaylistSongs(playlistId, added, removed,
+                                member ? tr("Added to %1").arg(name) : tr("Removed from %1").arg(name));
+        });
+    });
+}
+
+void Library::newPlaylist(const QString &name, const QString &kind, const QString &id)
+{
+    if (!configured() || name.trimmed().isEmpty())
+        return;
+    songIdsOf(kind, id, [this, name = name.trimmed(), generation = m_generation](const QStringList &ids, const QString &error) {
+        if (!error.isEmpty())
+            return reportError(error);
+        m_client->createPlaylist(name, ids, [this, name, generation](const Playlist &, const QString &error) {
+            if (generation != m_generation)
+                return;
+            if (!error.isEmpty())
+                return reportError(error);
+            emit notice(tr("Created %1").arg(name));
+            loadPlaylists();
+        });
+    });
+}
+
+void Library::removeFromPlaylist(const QString &playlistId, int index)
+{
+    if (index < 0 || !beginPlaylistSongUpdate(playlistId))
+        return;
+    updatePlaylistSongs(playlistId, {}, {index});
+}
+
+void Library::renamePlaylist(const QString &playlistId, const QString &name)
+{
+    if (!configured() || playlistId.isEmpty() || name.trimmed().isEmpty())
+        return;
+    m_client->updatePlaylist(playlistId, name.trimmed(), {}, {}, [this, playlistId, generation = m_generation](const QString &error) {
+        if (generation != m_generation)
+            return;
+        if (!error.isEmpty())
+            return reportError(error);
+        emit playlistChanged(playlistId);
+        loadPlaylists();
+    });
+}
+
+void Library::deletePlaylist(const QString &playlistId)
+{
+    if (!configured() || playlistId.isEmpty())
+        return;
+    m_client->deletePlaylist(playlistId, [this, playlistId, generation = m_generation](const QString &error) {
+        if (generation != m_generation)
+            return;
+        if (!error.isEmpty())
+            return reportError(error);
+        emit playlistDeleted(playlistId);
+        loadPlaylists();
     });
 }
 
@@ -119,10 +341,15 @@ void Library::setPlayer(Player *player)
     connect(player, &Player::songChanged, this, &Library::loadLyrics);
     connect(this, &Library::starChanged, player, &Player::setStarred);
     connect(player, &Player::songChanged, this, [this] {
-        m_scrobbles.start(m_player->songId(), QDateTime::currentMSecsSinceEpoch());
+        const QString id = m_player->songId();
+        if (subsonic::isRadioId(id)) {
+            m_scrobbles.start({}, 0);
+            return;
+        }
+        m_scrobbles.start(id, QDateTime::currentMSecsSinceEpoch());
         // A restored queue shows its song without playing it.
         if (configured() && m_scrobbling && m_player->songLoaded())
-            m_client->scrobble({{m_player->songId(), 0}}, false, [](const QString &, bool) {});
+            m_client->scrobble({{id, 0}}, false, [](const QString &, bool) {});
     });
     connect(player, &Player::positionChanged, this, &Library::trackListening);
 }
@@ -134,14 +361,14 @@ void Library::setLrclib(bool on)
     m_lrclib = on;
     emit lrclibChanged();
     // The song playing now gets its lyrics without waiting for the next one.
-    if (on && m_player && m_player->hasSong() && !m_player->lyricsLoading() && m_player->lyrics().isEmpty())
+    if (on && m_player && m_player->hasSong() && !m_player->lyricsLoading() && m_player->lyrics()->count() == 0)
         findLyricsOnline(m_player->song());
 }
 
 void Library::loadLyrics()
 {
     const QString id = m_player->songId();
-    if (id.isEmpty() || !configured())
+    if (id.isEmpty() || !configured() || subsonic::isRadioId(id))
         return;
     const Song song = m_player->song();
     m_client->lyrics(id, [this, song](const Lyrics &lyrics, const QString &) {
@@ -160,7 +387,7 @@ void Library::findLyricsOnline(const Song &song)
 
 void Library::trackListening()
 {
-    if (!configured() || !m_scrobbling)
+    if (!configured() || !m_scrobbling || !m_player || subsonic::isRadioId(m_player->songId()))
         return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     switch (m_scrobbles.advance(m_player->position(), m_player->duration(), now)) {
@@ -194,6 +421,8 @@ void Library::submitListens()
         // Kept only while the server is out of reach. One it refuses would refuse them again.
         if (!error.isEmpty())
             qWarning("legato: scrobble: %s", qPrintable(error));
+        if (error.isEmpty())
+            emit listensSent();
         if (error.isEmpty() || answered) {
             m_unsent.erase(m_unsent.begin(), m_unsent.begin() + std::min(sending.size(), m_unsent.size()));
             // A listen counted while these were on the way.
@@ -297,6 +526,49 @@ void Library::playPlaylist(const QString &playlistId, bool shuffle)
             return reportError(error);
         playSongs(playlist.songs, -1, playlist.playlist.name, shuffle);
     });
+}
+
+void Library::loadRadioStations()
+{
+    if (!configured())
+        return;
+    m_radioLoading = true;
+    m_radioError.clear();
+    emit radioChanged();
+    m_client->radioStations([this, generation = m_generation](QList<RadioStation> stations, const QString &error) {
+        if (generation != m_generation)
+            return;
+        m_radioLoading = false;
+        if (!error.isEmpty()) {
+            m_radioError = error;
+            emit radioChanged();
+            return;
+        }
+        m_radioError.clear();
+        if (stations != m_radioStations.items())
+            m_radioStations.set(std::move(stations));
+        emit radioChanged();
+    });
+}
+
+void Library::playRadio(const QString &stationId)
+{
+    if (!m_player)
+        return;
+    const auto &stations = m_radioStations.items();
+    const auto at = std::find_if(stations.cbegin(), stations.cend(),
+                                 [&stationId](const RadioStation &s) { return s.id == stationId; });
+    if (at == stations.cend())
+        return;
+    const QUrl url(at->streamUrl, QUrl::StrictMode);
+    if (!subsonic::isHttpStreamUrl(url))
+        return reportError(tr("Invalid radio stream address"));
+    Song stream;
+    stream.id = u"radio:"_s + at->id;
+    stream.title = at->name;
+    stream.artist = url.host();
+    stream.album = tr("Internet Radio");
+    m_player->play({stream}, {url}, 0, tr("Radio"));
 }
 
 void Library::shuffleLibrary()
