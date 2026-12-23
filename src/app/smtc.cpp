@@ -25,11 +25,6 @@ namespace legato {
 
 namespace {
 
-// The Windows.Media interfaces legato uses, as the Windows metadata lays them out: MinGW's headers
-// (mingw-w64 11, Qt's MinGW 13.1) do not have them. Each interface lists its methods in order up to
-// the last one called; a method declared out of order calls the wrong one. Parameters legato never
-// passes are void pointers.
-
 struct TimeSpan
 {
     INT64 duration; // in 100 ns
@@ -64,6 +59,17 @@ enum Status { Closed = 0, Stopped = 2, Playing = 3, Paused = 4 };
 enum Button { PlayButton = 0, PauseButton = 1, StopButton = 2, NextButton = 6, PreviousButton = 7 };
 enum RepeatMode { RepeatNone = 0, RepeatTrack = 1, RepeatList = 2 };
 constexpr int MusicType = 1;
+
+} // namespace
+
+// The Windows.Media interfaces legato uses, as the Windows metadata lays them out: MinGW's headers
+// (mingw-w64 11, Qt's MinGW 13.1) do not have them. Each interface lists its methods in order up to
+// the last one called; a method declared out of order calls the wrong one. Parameters legato never
+// passes are void pointers.
+//
+// Not in the anonymous namespace: with internal linkage GCC assumes no class can implement these
+// pure virtual methods, devirtualizes calls to __cxa_pure_virtual and MinGW's PE linker turns the
+// unresolved call into 0x100000000, which crashes on startup.
 
 struct IInterop : IInspectable
 {
@@ -193,6 +199,8 @@ struct IStreamReferenceStatics : IInspectable
     virtual HRESULT STDMETHODCALLTYPE CreateFromUri(void *, IUnknown **) = 0;
     virtual HRESULT STDMETHODCALLTYPE CreateFromStream(IUnknown *stream, IUnknown **reference) = 0;
 };
+
+namespace {
 
 // An owned COM reference.
 template <typename T>
