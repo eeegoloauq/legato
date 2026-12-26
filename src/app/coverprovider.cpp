@@ -5,6 +5,7 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <QMutex>
+#include <QPointer>
 
 #include <algorithm>
 #include <atomic>
@@ -62,19 +63,20 @@ class CoverResponse : public QQuickImageResponse
 {
 public:
     CoverResponse(CoverStore *store, const QString &id, const QSize &requested)
+        : m_store(store)
     {
         // "?blur" serves a small pre-blurred cover for the full-screen backdrop, reusing the 300px
         // disk cache bucket so it never triggers an extra download.
         const bool blurred = id.endsWith(QStringLiteral("?blur"));
-        const QString coverId = blurred ? id.chopped(5) : id;
+        m_coverId = blurred ? id.chopped(5) : id;
         const QSize target = blurred
             ? QSize(std::clamp(requested.width() > 0 ? requested.width() : MaxBlurSize, 16, MaxBlurSize),
                     std::clamp(requested.height() > 0 ? requested.height() : MaxBlurSize, 16, MaxBlurSize))
             : requested;
         // Covers are shown at up to three sizes; asking the server for buckets keeps the cache small.
         const int pixels = std::max(target.width(), target.height());
-        const int bucket = CoverStore::bucketFor(pixels > 0 ? pixels : 600);
-        store->load(coverId, bucket, m_state->cancelled, [this, state = m_state, target, blurred](const QByteArray &bytes, const QString &error) {
+        m_bucket = CoverStore::bucketFor(pixels > 0 ? pixels : 600);
+        store->load(m_coverId, m_bucket, m_state->cancelled, [this, state = m_state, target, blurred](const QByteArray &bytes, const QString &error) {
             if (state->done)
                 return;
             QImage image = error.isEmpty() ? CoverProvider::decode(bytes, target) : QImage();
@@ -106,12 +108,17 @@ public:
     void cancel() override
     {
         *m_state->cancelled = true;
+        if (m_store)
+            m_store->cancel(m_coverId, m_bucket);
         // A cancelled response must still emit finished() so the engine can delete it.
         if (!m_state->done.exchange(true))
             emit finished();
     }
 
 private:
+    QPointer<CoverStore> m_store;
+    QString m_coverId;
+    int m_bucket = 600;
     std::shared_ptr<State> m_state = std::make_shared<State>();
 };
 

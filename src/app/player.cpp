@@ -52,6 +52,15 @@ const Song &emptySong()
     return song;
 }
 
+QList<QueueEntry> zipEntries(const QList<Song> &songs, const QList<QUrl> &urls)
+{
+    QList<QueueEntry> entries;
+    entries.reserve(songs.size());
+    for (qsizetype i = 0; i < songs.size(); ++i)
+        entries.append({songs.at(i), urls.at(i)});
+    return entries;
+}
+
 } // namespace
 
 Player::Player(QObject *parent)
@@ -175,11 +184,7 @@ void Player::play(const QList<Song> &songs, const QList<QUrl> &urls, int start, 
 {
     if (!available() || songs.isEmpty() || songs.size() != urls.size())
         return;
-    QList<QueueEntry> entries;
-    entries.reserve(songs.size());
-    for (qsizetype i = 0; i < songs.size(); ++i)
-        entries.append({songs.at(i), urls.at(i)});
-    m_queue.replace(std::move(entries), start, m_shuffle);
+    m_queue.replace(zipEntries(songs, urls), start, m_shuffle);
     m_from = from;
     setError({});
     startAt(m_queue.position());
@@ -189,16 +194,12 @@ void Player::restore(const QList<Song> &songs, const QList<QUrl> &urls, int inde
 {
     if (!available() || songs.isEmpty() || songs.size() != urls.size())
         return;
-    QList<QueueEntry> entries;
-    entries.reserve(songs.size());
-    for (qsizetype i = 0; i < songs.size(); ++i)
-        entries.append({songs.at(i), urls.at(i)});
     // Already in play order; shuffling it again would move the songs the server holds.
     if (m_shuffle) {
         m_shuffle = false;
         emit shuffleChanged();
     }
-    m_queue.replace(std::move(entries), std::clamp(index, 0, int(songs.size()) - 1), false);
+    m_queue.replace(zipEntries(songs, urls), std::clamp(index, 0, int(songs.size()) - 1), false);
     m_from.clear();
     dropOther();
     m_ended = true;
@@ -221,9 +222,7 @@ void Player::continueWith(const QList<Song> &songs, const QList<QUrl> &urls, con
         return;
     }
     QList<QueueEntry> entries{*m_queue.current()};
-    entries.reserve(songs.size() + 1);
-    for (qsizetype i = 0; i < songs.size(); ++i)
-        entries.append({songs.at(i), urls.at(i)});
+    entries.append(zipEntries(songs, urls));
     m_queue.replace(std::move(entries), 0, m_shuffle);
     m_from = from;
     emit queueChanged();
@@ -239,19 +238,10 @@ void Player::insert(const QList<Song> &songs, const QList<QUrl> &urls, bool next
         play(songs, urls, 0, {});
         return;
     }
-    QList<QueueEntry> entries;
-    entries.reserve(songs.size());
-    for (qsizetype i = 0; i < songs.size(); ++i)
-        entries.append({songs.at(i), urls.at(i)});
-    m_queue.insert(std::move(entries), next);
+    m_queue.insert(zipEntries(songs, urls), next);
     emit queueChanged();
     if (!m_ended)
         updateNext(false);
-}
-
-QVariantList Player::artists() const
-{
-    return artistList(song().artists);
 }
 
 void Player::startAt(int index, double from)
@@ -539,6 +529,7 @@ void Player::dropOther()
 
 void Player::announceSong()
 {
+    m_artists = artistList(song().artists);
     emit songChanged();
     emit starredChanged();
     emit queueChanged();

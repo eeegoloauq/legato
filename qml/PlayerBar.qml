@@ -19,15 +19,6 @@ Item {
     signal openFullScreen()
     signal togglePanel(string which)
 
-    // 1:05, or 1:02:05 past an hour.
-    function clock(seconds) {
-        const s = Math.max(0, Math.floor(seconds))
-        const h = Math.floor(s / 3600)
-        const m = Math.floor(s / 60) % 60
-        const ss = String(s % 60).padStart(2, "0")
-        return h > 0 ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss
-    }
-
     implicitHeight: Theme.barHeight
 
     Shadow {
@@ -413,55 +404,13 @@ Item {
                 enabled: Player.hasSong
                 onClicked: songMenu.opened ? songMenu.close() : songMenu.openFrom(more, 14, true)
 
-                PopupMenu {
+                PlayingSongMenu {
                     id: songMenu
 
-                    Action {
-                        text: Player.starred ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
-                        enabled: !Player.songId.startsWith("radio:")
-                        onTriggered: Library.toggleFavorite()
-                    }
-                    Action {
-                        text: qsTr("Instant Mix")
-                        enabled: Player.artists.length > 0
-                        onTriggered: Library.instantMixFromPlaying()
-                    }
-                    PlaylistSubmenu {
-                        kind: "song"
-                        itemId: Player.songId.startsWith("radio:") ? "" : Player.songId
-                        suggestion: Player.title
-                    }
-                    Action {
-                        text: bar.panel === "lyrics" ? qsTr("Hide Lyrics") : qsTr("Show Lyrics")
-                        onTriggered: bar.togglePanel("lyrics")
-                    }
-                    SleepTimerMenu {}
-
-                    MenuDivider {}
-
-                    Action {
-                        text: qsTr("Go to Album")
-                        enabled: Player.albumId !== ""
-                        onTriggered: Navigation.album(Player.albumId)
-                    }
-                    Action {
-                        text: qsTr("Go to Artist")
-                        enabled: Player.artists.length > 0
-                        onTriggered: Navigation.artist(Player.artists[0].id)
-                    }
-
-                    MenuDivider {}
-
-                    Action {
-                        text: qsTr("Get Info")
-                        enabled: !Player.songId.startsWith("radio:")
-                        onTriggered: Navigation.info("song", Player.songId)
-                    }
-                    Action {
-                        text: qsTr("Search on Spotify")
-                        onTriggered: Qt.openUrlExternally("https://open.spotify.com/search/"
-                                                          + encodeURIComponent(Player.artist + " " + Player.title))
-                    }
+                    showFavorite: true
+                    showLyrics: true
+                    panel: bar.panel
+                    onTogglePanel: which => bar.togglePanel(which)
                 }
             }
         }
@@ -523,7 +472,7 @@ Item {
                 Text {
                     id: elapsed
 
-                    text: bar.clock(seek.pressed ? seek.value : Player.position)
+                    text: Theme.formatTime(seek.pressed ? seek.value : Player.position)
                     color: Theme.text2
                     font.pixelSize: Theme.fsTiny
                     font.features: { "tnum": 1 }
@@ -532,7 +481,7 @@ Item {
                 Text {
                     anchors.right: parent.right
                     text: Player.duration > 0
-                        ? "-" + bar.clock(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
+                        ? "-" + Theme.formatTime(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
                     color: Theme.text2
                     font.pixelSize: Theme.fsTiny
                     font.features: { "tnum": 1 }

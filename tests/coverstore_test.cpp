@@ -182,6 +182,61 @@ private slots:
         QVERIFY(!result.error.isEmpty());
         QCOMPARE(server.requests.load(), 1);
     }
+
+    // Direct cancel() aborts an active request without waiting for a retry timer.
+    void abortsActiveDownloadOnCancel()
+    {
+        QTcpServer stalling;
+        QVERIFY(stalling.listen(QHostAddress::LocalHost));
+        QList<QTcpSocket *> sockets;
+        connect(&stalling, &QTcpServer::newConnection, &stalling, [&] {
+            while (QTcpSocket *s = stalling.nextPendingConnection())
+                sockets.append(s);
+        });
+        auto client = std::make_unique<SubsonicClient>(
+            Credentials{u"http://127.0.0.1:%1"_s.arg(stalling.serverPort()), u"test"_s, u"test"_s}, &m_network);
+        QTemporaryDir dir;
+        CoverStore store(client.get(), dir.path());
+        Result result;
+        auto cancelled = std::make_shared<std::atomic_bool>(false);
+        store.load(u"al-1"_s, 300, cancelled, result.callback());
+        QTRY_COMPARE(sockets.size(), 1);
+        *cancelled = true;
+        store.cancel(u"al-1"_s, 300);
+        QTRY_VERIFY(result.isDone());
+        QVERIFY(!result.error.isEmpty());
+    }
+
+    // Switching servers aborts in-flight downloads so a same-id request on the new server never joins them.
+    void isolatesInFlightRequestsAcrossServerSwitch()
+    {
+        QTcpServer stalling;
+        QVERIFY(stalling.listen(QHostAddress::LocalHost));
+        QList<QTcpSocket *> sockets;
+        connect(&stalling, &QTcpServer::newConnection, &stalling, [&] {
+            while (QTcpSocket *s = stalling.nextPendingConnection())
+                sockets.append(s);
+        });
+        FakeServer second({200});
+        auto client = std::make_unique<SubsonicClient>(
+            Credentials{u"http://127.0.0.1:%1"_s.arg(stalling.serverPort()), u"test"_s, u"test"_s}, &m_network);
+        QTemporaryDir dir;
+        CoverStore store(client.get(), dir.path() + u"/a"_s);
+        Result firstResult;
+        store.load(u"al-1"_s, 300, nullptr, firstResult.callback());
+        QTRY_COMPARE(sockets.size(), 1);
+
+        client->setCredentials(Credentials{second.url(), u"test"_s, u"test"_s});
+        store.setDirectory(dir.path() + u"/b"_s);
+        Result secondResult;
+        store.load(u"al-1"_s, 300, nullptr, secondResult.callback());
+        QTRY_VERIFY(firstResult.isDone());
+        QVERIFY(!firstResult.error.isEmpty());
+        QTRY_VERIFY(secondResult.isDone());
+        QCOMPARE(secondResult.error, QString());
+        QVERIFY(secondResult.bytes.startsWith("\x89PNG"));
+        QCOMPARE(second.requests.load(), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(CoverStoreTest)

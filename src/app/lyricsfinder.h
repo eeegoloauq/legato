@@ -30,6 +30,7 @@ public:
     static constexpr int NoneDays = 30;
 
 private:
+    void fetchRemote(const Song &song, std::function<void(const Lyrics &)> done);
     QNetworkReply *get(const QUrl &url);
     QString cachePath(const Song &song) const;
     void remember(const Song &song, const QJsonObject &entry) const;

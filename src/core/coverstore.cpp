@@ -58,15 +58,38 @@ int CoverStore::bucketFor(int pixels)
 void CoverStore::setDirectory(const QString &dir)
 {
     QDir().mkpath(dir);
+    {
+        const QMutexLocker lock(&m_dirLock);
+        m_dir = dir;
+        ++m_generation;
+    }
+    const QHash<QString, Pending> stale = std::exchange(m_pending, {});
+    QList<Waiter> waiters;
+    for (const Pending &pending : stale) {
+        if (pending.reply) {
+            pending.reply->setProperty(Dropped, true);
+            pending.reply->abort();
+        }
+        waiters.append(pending.waiters);
+    }
+    if (!waiters.isEmpty()) {
+        runInPool([waiters = std::move(waiters)] {
+            for (const Waiter &waiter : waiters)
+                waiter.done({}, u"the server changed"_s);
+        });
+    }
+}
+
+std::pair<QString, int> CoverStore::pathAndGeneration(const QString &id, int size) const
+{
+    const QByteArray hash = QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Md5).toHex();
     const QMutexLocker lock(&m_dirLock);
-    m_dir = dir;
+    return {m_dir + u'/' + QString::fromLatin1(hash) + u'-' + QString::number(size), m_generation};
 }
 
 QString CoverStore::pathFor(const QString &id, int size) const
 {
-    const QByteArray hash = QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Md5).toHex();
-    const QMutexLocker lock(&m_dirLock);
-    return m_dir + u'/' + QString::fromLatin1(hash) + u'-' + QString::number(size);
+    return pathAndGeneration(id, size).first;
 }
 
 QString CoverStore::cachedFile(const QString &id, int size) const
@@ -80,19 +103,33 @@ void CoverStore::load(const QString &id, int size, Cancelled cancelled, Done don
     runInPool([this, id, size, cancelled = std::move(cancelled), done = std::move(done)]() mutable {
         if (cancelled && *cancelled)
             return done({}, u"cancelled"_s);
-        QFile file(pathFor(id, size));
+        const auto [path, generation] = pathAndGeneration(id, size);
+        QFile file(path);
         if (file.open(QIODevice::ReadOnly)) {
             diskcache::markUsed(file.fileName());
             return done(file.readAll(), {});
         }
-        QMetaObject::invokeMethod(this, [this, id, size, waiter = Waiter{std::move(cancelled), std::move(done)}]() mutable {
-            download(id, size, std::move(waiter));
+        QMetaObject::invokeMethod(this, [this, id, size, generation, waiter = Waiter{std::move(cancelled), std::move(done)}]() mutable {
+            download(id, size, generation, std::move(waiter));
         }, Qt::QueuedConnection);
     });
 }
 
-void CoverStore::download(const QString &id, int size, Waiter waiter)
+void CoverStore::cancel(const QString &id, int size)
 {
+    QMetaObject::invokeMethod(this, [this, key = keyFor(id, size)] { dropCancelled(key); }, Qt::QueuedConnection);
+}
+
+void CoverStore::download(const QString &id, int size, int generation, Waiter waiter)
+{
+    if (generation != m_generation) {
+        runInPool([done = std::move(waiter.done)] { done({}, u"the server changed"_s); });
+        return;
+    }
+    if (waiter.cancelled && *waiter.cancelled) {
+        runInPool([done = std::move(waiter.done)] { done({}, u"cancelled"_s); });
+        return;
+    }
     if (!m_client->isConfigured()) {
         runInPool([done = std::move(waiter.done)] { done({}, u"no server configured"_s); });
         return;
@@ -105,10 +142,10 @@ void CoverStore::download(const QString &id, int size, Waiter waiter)
         return;
     }
     m_pending.insert(key, {nullptr, {std::move(waiter)}});
-    request(id, size);
+    request(id, size, generation);
 }
 
-void CoverStore::request(const QString &id, int size)
+void CoverStore::request(const QString &id, int size, int generation)
 {
     const QString key = keyFor(id, size);
     QNetworkReply *reply = m_client->coverArt(id, size);
@@ -120,8 +157,10 @@ void CoverStore::request(const QString &id, int size)
             reply->abort();
         }
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, id, size, path = pathFor(id, size)] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id, size, generation, path = pathFor(id, size)] {
         reply->deleteLater();
+        if (generation != m_generation)
+            return;
         QByteArray bytes;
         QString error;
         bool again = false;
@@ -140,8 +179,7 @@ void CoverStore::request(const QString &id, int size)
                 bytes.clear();
             }
         }
-        // Another server since: its ids are not this one's.
-        if (again && pathFor(id, size) == path && retryLater(id, size))
+        if (again && retryLater(id, size, generation))
             return;
         const QList<Waiter> waiters = m_pending.take(keyFor(id, size)).waiters;
         runInPool([bytes, error, path, waiters] {
@@ -156,15 +194,9 @@ void CoverStore::request(const QString &id, int size)
                 waiter.done(bytes, error);
         });
     });
-
-    // Covers scrolled past before they arrive are not downloaded to the end.
-    auto *check = new QTimer(reply);
-    check->setInterval(250);
-    connect(check, &QTimer::timeout, this, [this, key] { dropCancelled(key); });
-    check->start();
 }
 
-bool CoverStore::retryLater(const QString &id, int size)
+bool CoverStore::retryLater(const QString &id, int size, int generation)
 {
     Pending &pending = m_pending[keyFor(id, size)];
     const auto waiting = [](const Waiter &w) { return !w.cancelled || !*w.cancelled; };
@@ -178,16 +210,17 @@ bool CoverStore::retryLater(const QString &id, int size)
     else if (std::none_of(pending.waiters.cbegin(), pending.waiters.cend(), onScreen))
         return false;
     pending.reply = nullptr;
-    QTimer::singleShot(pause, this, [this, id, size, path = pathFor(id, size)] {
+    QTimer::singleShot(pause, this, [this, id, size, generation] {
+        if (generation != m_generation)
+            return;
         const QString key = keyFor(id, size);
         auto it = m_pending.find(key);
         if (it == m_pending.end())
             return;
         const bool wanted = std::any_of(it->waiters.cbegin(), it->waiters.cend(),
                                         [](const Waiter &w) { return !w.cancelled || !*w.cancelled; });
-        const bool sameServer = m_client->isConfigured() && pathFor(id, size) == path;
-        if (wanted && sameServer)
-            return request(id, size);
+        if (wanted && m_client->isConfigured())
+            return request(id, size, generation);
         const QList<Waiter> waiters = m_pending.take(key).waiters;
         const QString error = wanted ? u"the server changed"_s : u"cancelled"_s;
         runInPool([waiters, error] {

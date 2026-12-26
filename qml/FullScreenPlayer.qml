@@ -61,11 +61,6 @@ Rectangle {
         property alias side: root.side
     }
 
-    function clock(seconds) {
-        const s = Math.max(0, Math.floor(seconds))
-        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
-    }
-
     color: "transparent"
     focus: true
 
@@ -241,7 +236,7 @@ Rectangle {
                     tone: "white"
                     restFill: Qt.rgba(1, 1, 1, 0.12)
                     tip: Player.starred ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
-                    enabled: Player.hasSong
+                    enabled: Player.hasSong && !Player.radio
                     onClicked: Library.toggleFavorite()
                 }
 
@@ -257,46 +252,8 @@ Rectangle {
                     enabled: Player.hasSong
                     onClicked: menu.opened ? menu.close() : menu.openFrom(more, 6, true)
 
-                    PopupMenu {
+                    PlayingSongMenu {
                         id: menu
-
-                        Action {
-                            text: qsTr("Instant Mix")
-                            enabled: Player.artists.length > 0
-                            onTriggered: Library.instantMixFromPlaying()
-                        }
-                        PlaylistSubmenu {
-                            kind: "song"
-                            itemId: Player.songId.startsWith("radio:") ? "" : Player.songId
-                            suggestion: Player.title
-                        }
-                        SleepTimerMenu {}
-
-                        MenuDivider {}
-
-                        Action {
-                            text: qsTr("Go to Album")
-                            enabled: Player.albumId !== ""
-                            onTriggered: Navigation.album(Player.albumId)
-                        }
-                        Action {
-                            text: qsTr("Go to Artist")
-                            enabled: Player.artists.length > 0
-                            onTriggered: Navigation.artist(Player.artists[0].id)
-                        }
-
-                        MenuDivider {}
-
-                        Action {
-                            text: qsTr("Get Info")
-                            enabled: !Player.songId.startsWith("radio:")
-                            onTriggered: Navigation.info("song", Player.songId)
-                        }
-                        Action {
-                            text: qsTr("Search on Spotify")
-                            onTriggered: Qt.openUrlExternally("https://open.spotify.com/search/"
-                                                              + encodeURIComponent(Player.artist + " " + Player.title))
-                        }
                     }
                 }
             }
@@ -334,7 +291,7 @@ Rectangle {
                 Layout.topMargin: 4
 
                 Text {
-                    text: root.clock(seek.pressed ? seek.value : Player.position)
+                    text: Theme.formatTime(seek.pressed ? seek.value : Player.position)
                     color: root.dim
                     font.pixelSize: 12
                     font.features: { "tnum": 1 }
@@ -361,7 +318,7 @@ Rectangle {
                 }
                 Text {
                     text: Player.duration > 0
-                        ? "-" + root.clock(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
+                        ? "-" + Theme.formatTime(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
                     color: root.dim
                     font.pixelSize: 12
                     font.features: { "tnum": 1 }

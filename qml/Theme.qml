@@ -151,4 +151,13 @@ QtObject {
     function icon(name) {
         return "qrc:/qt/qml/Legato/icons/" + name + ".svg"
     }
+
+    // 1:05, or 1:02:05 past an hour.
+    function formatTime(seconds) {
+        const s = Math.max(0, Math.floor(seconds))
+        const h = Math.floor(s / 3600)
+        const m = Math.floor(s / 60) % 60
+        const ss = String(s % 60).padStart(2, "0")
+        return h > 0 ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss
+    }
 }

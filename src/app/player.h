@@ -43,6 +43,7 @@ class Player : public QObject
     QML_SINGLETON
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(bool hasSong READ hasSong NOTIFY songChanged)
+    Q_PROPERTY(bool radio READ isRadio NOTIFY songChanged)
     Q_PROPERTY(QString songId READ songId NOTIFY songChanged)
     Q_PROPERTY(QString title READ title NOTIFY songChanged)
     Q_PROPERTY(QString artist READ artist NOTIFY songChanged)
@@ -127,6 +128,7 @@ public:
 
     bool available() const { return m_decks[0].mpv != nullptr; }
     bool hasSong() const { return m_queue.current() != nullptr; }
+    bool isRadio() const { return subsonic::isRadioId(songId()); }
     // mpv has the current song: false for a restored queue not played yet and after the queue ended.
     bool songLoaded() const { return hasSong() && !m_ended; }
     QString songId() const { return song().id; }
@@ -134,7 +136,7 @@ public:
     QString artist() const { return song().artist; }
     QString album() const { return song().album; }
     QString albumId() const { return song().albumId; }
-    QVariantList artists() const;
+    QVariantList artists() const { return m_artists; }
     QString coverArt() const { return song().coverArt; }
     QString quality() const { return subsonic::qualityLabel(song()); }
     bool starred() const { return song().starred; }
@@ -295,6 +297,7 @@ private:
     int m_active = 0;
     CoverStore *m_covers = nullptr;
     PlayQueue m_queue;
+    QVariantList m_artists;
     SongModel m_upNext;
     QString m_from;
     // The song after the current one, and whether the change into it fades (on the other deck)

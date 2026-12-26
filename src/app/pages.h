@@ -136,14 +136,14 @@ public:
     void setAlbumId(const QString &id);
     QString name() const { return m_album.name; }
     QString artist() const { return m_album.artist; }
-    QVariantList artists() const { return artistList(m_album.artists); }
+    QVariantList artists() const { return m_artists; }
     QString coverArt() const { return m_album.coverArt; }
     int year() const { return m_album.year; }
     // The main genre: the header has room for one, Get info lists them all.
     QString genre() const { return m_album.genres.value(0); }
-    QString quality() const;
+    QString quality() const { return m_quality; }
     QString comment() const { return m_comment; }
-    QString summary() const;
+    QString summary() const { return m_summary; }
     bool starred() const { return m_album.starred; }
     SongModel *songs() { return &m_songs; }
 
@@ -160,6 +160,9 @@ protected:
 private:
     QString m_id;
     Album m_album;
+    QVariantList m_artists;
+    QString m_quality;
+    QString m_summary;
     QString m_comment;
     SongModel m_songs;
 };
@@ -351,7 +354,7 @@ public:
     QString coverArt() const { return m_playlist.coverArt; }
     int hue() const { return hueOf(m_id); }
     QString updated() const;
-    QString summary() const;
+    QString summary() const { return m_summary; }
     SongModel *songs() { return &m_songs; }
 
 signals:
@@ -368,6 +371,7 @@ protected:
 private:
     QString m_id;
     Playlist m_playlist;
+    QString m_summary;
     SongModel m_songs;
 };
 

@@ -180,11 +180,11 @@ void AlbumDetails::setAlbumId(const QString &id)
         reload();
 }
 
-QString AlbumDetails::quality() const
+QString bestQuality(const QList<Song> &songs)
 {
     // The best of the album's songs, as Apple shows Hi-Res when any song is.
     QString best;
-    for (const Song &song : m_songs.items()) {
+    for (const Song &song : songs) {
         const QString label = subsonic::qualityLabel(song);
         if (label == "Hi-Res Lossless"_L1)
             return label;
@@ -194,17 +194,13 @@ QString AlbumDetails::quality() const
     return best;
 }
 
-QString AlbumDetails::summary() const
-{
-    return songSummary(m_songs.items(), true);
-}
-
 void AlbumDetails::fetch()
 {
     client()->album(m_id, guard([this](AlbumWithSongs details, const QString &error) {
         if (!error.isEmpty())
             return finish(error);
         m_album = std::move(details.album);
+        m_artists = artistList(m_album.artists);
         // The album's comment is the songs' when they share one worth showing.
         const QList<Song> &songs = details.songs;
         const bool shared = !songs.isEmpty() && std::all_of(songs.begin(), songs.end(), [&](const Song &song) {
@@ -212,6 +208,8 @@ void AlbumDetails::fetch()
         });
         m_comment = shared && subsonic::isUsefulComment(songs.constFirst().comment) ? songs.constFirst().comment
                                                                                     : QString();
+        m_quality = bestQuality(songs);
+        m_summary = songSummary(songs, true);
         m_songs.set(std::move(details.songs));
         emit changed();
         finish();
@@ -221,6 +219,9 @@ void AlbumDetails::fetch()
 void AlbumDetails::clear()
 {
     m_album = {};
+    m_artists.clear();
+    m_quality.clear();
+    m_summary.clear();
     m_comment.clear();
     m_songs.set({});
     emit changed();
@@ -494,11 +495,6 @@ QString PlaylistDetails::updated() const
     return tr("Updated %1").arg(QLocale().toString(m_playlist.changed.toLocalTime().date(), QLocale::LongFormat));
 }
 
-QString PlaylistDetails::summary() const
-{
-    return songSummary(m_songs.items(), false);
-}
-
 bool PlaylistDetails::editable() const
 {
     return !m_playlist.id.isEmpty() && library() && library()->canEdit(m_playlist);
@@ -516,6 +512,7 @@ void PlaylistDetails::fetch()
         if (!error.isEmpty())
             return finish(error);
         m_playlist = std::move(details.playlist);
+        m_summary = songSummary(details.songs, false);
         m_songs.sync(std::move(details.songs), /*refreshRetained=*/true);
         emit changed();
         finish();
@@ -525,6 +522,7 @@ void PlaylistDetails::fetch()
 void PlaylistDetails::clear()
 {
     m_playlist = {};
+    m_summary.clear();
     m_songs.set({});
     emit changed();
 }

@@ -35,7 +35,7 @@ public:
     // The server size to ask for when `pixels` are shown. Few buckets keep the cache small.
     static int bucketFor(int pixels);
 
-    // Another server's covers. Downloads already running finish into the old directory.
+    // Another server's covers. Aborts in-flight downloads for the previous server so ids never collide.
     void setDirectory(const QString &dir);
 
     // The cover's file when it is on disk already, else empty. For other programs to show it
@@ -45,6 +45,8 @@ public:
     // A download that fails on the way (no answer, a 5xx) is asked for again after each of
     // retryDelaysMs, then every againEveryMs while a cover on screen still waits for it.
     void load(const QString &id, int size, Cancelled cancelled, Done done);
+    // Thread-safe. Notifies CoverStore that a waiter cancelled, aborting the download if none remain.
+    void cancel(const QString &id, int size);
 
     // Tests shorten both.
     static QList<int> retryDelaysMs;
@@ -63,15 +65,17 @@ private:
     };
 
     QString pathFor(const QString &id, int size) const;
+    std::pair<QString, int> pathAndGeneration(const QString &id, int size) const;
     // GUI thread only, all four.
-    void download(const QString &id, int size, Waiter waiter);
-    void request(const QString &id, int size);
-    bool retryLater(const QString &id, int size);
+    void download(const QString &id, int size, int generation, Waiter waiter);
+    void request(const QString &id, int size, int generation);
+    bool retryLater(const QString &id, int size, int generation);
     void dropCancelled(const QString &key);
 
     SubsonicClient *m_client;
     mutable QMutex m_dirLock;
     QString m_dir;
+    int m_generation = 0;
     QHash<QString, Pending> m_pending;
 };
 

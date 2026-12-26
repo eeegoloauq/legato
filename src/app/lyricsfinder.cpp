@@ -12,7 +12,9 @@
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QSaveFile>
+#include <QThreadPool>
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -44,12 +46,14 @@ QString LyricsFinder::cachePath(const Song &song) const
 
 void LyricsFinder::remember(const Song &song, const QJsonObject &entry) const
 {
-    QDir().mkpath(m_directory);
-    QSaveFile file(cachePath(song));
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
-        file.commit();
-    }
+    QThreadPool::globalInstance()->start([dir = m_directory, path = cachePath(song), entry] {
+        QDir().mkpath(dir);
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
+            file.commit();
+        }
+    });
 }
 
 QNetworkReply *LyricsFinder::get(const QUrl &url)
@@ -69,20 +73,38 @@ void LyricsFinder::find(const Song &song, std::function<void(const Lyrics &)> do
         return;
     }
 
-    if (QFile file(cachePath(song)); file.open(QIODevice::ReadOnly)) {
-        diskcache::markUsed(file.fileName());
-        const QJsonObject entry = QJsonDocument::fromJson(file.readAll()).object();
-        if (entry.contains("record"_L1)) {
-            done(lrclib::parseRecord(entry.value("record"_L1).toObject()).lyrics);
-            return;
+    QPointer<LyricsFinder> self(this);
+    const QString path = cachePath(song);
+    QThreadPool::globalInstance()->start([self, path, song, done = std::move(done)]() mutable {
+        bool hit = false;
+        Lyrics cached;
+        if (QFile file(path); file.open(QIODevice::ReadOnly)) {
+            diskcache::markUsed(file.fileName());
+            const QJsonObject entry = QJsonDocument::fromJson(file.readAll()).object();
+            if (entry.contains("record"_L1)) {
+                cached = lrclib::parseRecord(entry.value("record"_L1).toObject()).lyrics;
+                hit = true;
+            } else {
+                const qint64 checked = entry.value("none"_L1).toInteger();
+                if (checked > 0 && QDateTime::currentSecsSinceEpoch() - checked < qint64(NoneDays) * 86400)
+                    hit = true;
+            }
         }
-        const qint64 checked = entry.value("none"_L1).toInteger();
-        if (checked > 0 && QDateTime::currentSecsSinceEpoch() - checked < qint64(NoneDays) * 86400) {
-            done({});
-            return;
-        }
-    }
+        QMetaObject::invokeMethod(self, [self, hit, cached = std::move(cached), song = std::move(song),
+                                         done = std::move(done)]() mutable {
+            if (!self)
+                return;
+            if (hit) {
+                done(cached);
+                return;
+            }
+            self->fetchRemote(song, std::move(done));
+        }, Qt::QueuedConnection);
+    });
+}
 
+void LyricsFinder::fetchRemote(const Song &song, std::function<void(const Lyrics &)> done)
+{
     // Found (or instrumental): kept for good. Not there: kept as "none" for a while.
     auto answer = [this, song, done](const QJsonObject &record) {
         if (record.isEmpty()) {

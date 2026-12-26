@@ -568,13 +568,22 @@ QUrl SubsonicClient::streamUrl(const QString &songId) const
     return url(u"stream"_s, QUrlQuery{{u"id"_s, songId}, {u"format"_s, u"raw"_s}});
 }
 
-QNetworkReply *SubsonicClient::get(const QString &endpoint, const QUrlQuery &params)
+namespace {
+
+QNetworkRequest makeRequest(const QUrl &target, int timeoutMs)
 {
-    QNetworkRequest request(url(endpoint, params));
-    request.setTransferTimeout(TimeoutMs);
+    QNetworkRequest request(target);
+    request.setTransferTimeout(timeoutMs);
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       u"Legato/%1"_s.arg(QCoreApplication::applicationVersion()));
-    return m_network->get(request);
+    return request;
+}
+
+} // namespace
+
+QNetworkReply *SubsonicClient::get(const QString &endpoint, const QUrlQuery &params)
+{
+    return m_network->get(makeRequest(url(endpoint, params), TimeoutMs));
 }
 
 QNetworkReply *SubsonicClient::post(const QString &endpoint, const QUrlQuery &params)
@@ -583,10 +592,7 @@ QNetworkReply *SubsonicClient::post(const QString &endpoint, const QUrlQuery &pa
     QUrl target = url(endpoint, params);
     const QByteArray body = target.query(QUrl::FullyEncoded).toLatin1();
     target.setQuery(QString());
-    QNetworkRequest request(target);
-    request.setTransferTimeout(TimeoutMs);
-    request.setHeader(QNetworkRequest::UserAgentHeader,
-                      u"Legato/%1"_s.arg(QCoreApplication::applicationVersion()));
+    QNetworkRequest request = makeRequest(target, TimeoutMs);
     request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
     return m_network->post(request, body);
 }
@@ -607,11 +613,7 @@ void SubsonicClient::callJson(const QString &endpoint, const QUrlQuery &params,
 
 void SubsonicClient::ping(std::function<void(PingResult)> done)
 {
-    QNetworkRequest request(url(u"ping"_s));
-    request.setTransferTimeout(PingTimeoutMs);
-    request.setHeader(QNetworkRequest::UserAgentHeader,
-                      u"Legato/%1"_s.arg(QCoreApplication::applicationVersion()));
-    QNetworkReply *reply = m_network->get(request);
+    QNetworkReply *reply = m_network->get(makeRequest(url(u"ping"_s), PingTimeoutMs));
     connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)] {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();

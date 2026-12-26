@@ -68,6 +68,7 @@ qt_add_qml_module(legato
     qml/ContentPage.qml
     qml/CoverButton.qml
     qml/CoverGrid.qml
+    qml/CrossfadeLayers.qml
     qml/Dropdown.qml
     qml/FavoritesPage.qml
     qml/FrameMeterPanel.qml
@@ -92,6 +93,7 @@ qt_add_qml_module(legato
     qml/PageTint.qml
     qml/PinAction.qml
     qml/PlayerBar.qml
+    qml/PlayingSongMenu.qml
     qml/PlaylistCard.qml
     qml/PlaylistCover.qml
     qml/PlaylistMenu.qml
