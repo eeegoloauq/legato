@@ -226,9 +226,9 @@ public:
     AlbumModel *singles() { return &m_singles; }
     AlbumModel *appearsOn() { return &m_appearsOn; }
     SongModel *topSongs() { return &m_top; }
-    bool songsReady() const { return m_songsReady; }
+    bool songsReady() const { return !m_releases.isEmpty(); }
 
-    // Every song of the artist's albums, newest album first.
+    // Every song of the artist's albums, newest album first. Loaded lazily on first play.
     Q_INVOKABLE void play(bool shuffle = false);
 
 signals:
@@ -242,11 +242,10 @@ protected:
     void onStarChanged(const QString &id, bool starred) override;
 
 private:
-    void loadSongs(QList<Album> releases);
-    void chooseTopSongs();
-    // Subsonic has no call for these: search3 finds the songs that name the artist, and the albums
-    // of those that are not the artist's own make the list.
-    void findAppearances(const QList<Album> &own);
+    // One search3 finds both Appears On albums and the artist's own played songs for Top Songs,
+    // falling back to getTopSongs when the user has no plays yet.
+    void findAppearancesAndTopSongs(const QList<Album> &own);
+    void fetchSongsAndPlay(bool shuffle);
 
     QString m_id;
     Artist m_artist;
@@ -255,9 +254,11 @@ private:
     AlbumModel m_singles;
     AlbumModel m_appearsOn;
     SongModel m_top;
-    // Album by album, in the order of `releases` given to loadSongs.
+    // Releases newest first; m_songs is populated lazily when play() is invoked.
+    QList<Album> m_releases;
     QList<QList<Song>> m_songs;
-    bool m_songsReady = false;
+    bool m_fetchingSongs = false;
+    bool m_pendingShuffle = false;
 };
 
 // Every song of the library, a page at a time as the list scrolls (fetchMore).

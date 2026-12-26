@@ -110,6 +110,7 @@ void Library::setServer(const Credentials &credentials)
         m_queueSync->flush();
     ++m_generation;
     m_playlistSongUpdates.clear();
+    m_playlistCache.clear();
     m_client->setCredentials(credentials);
     if (configured())
         m_covers->setDirectory(coverRoot() + m_client->cacheKey());
@@ -139,6 +140,18 @@ void Library::loadPlaylists()
             return;
         for (Playlist &playlist : playlists)
             playlist.readonly = !canEdit(playlist);
+        // Drop cached contents for removed playlists or playlists modified since caching.
+        QHash<QString, QDateTime> liveChanged;
+        liveChanged.reserve(playlists.size());
+        for (const Playlist &playlist : std::as_const(playlists))
+            liveChanged.insert(playlist.id, playlist.changed);
+        for (auto it = m_playlistCache.begin(); it != m_playlistCache.end(); ) {
+            const auto live = liveChanged.constFind(it.key());
+            if (live == liveChanged.cend() || *live != it->changed)
+                it = m_playlistCache.erase(it);
+            else
+                ++it;
+        }
         // Unchanged, the views keep their cards: a reset would build them all again.
         if (playlists == m_playlists.items())
             return;
@@ -151,6 +164,17 @@ bool Library::canEdit(const Playlist &playlist) const
     // Navidrome lists other users' public playlists too, and marks them read only. Other servers
     // only name the owner.
     return !playlist.readonly && (playlist.owner.isEmpty() || playlist.owner == m_client->credentials().username);
+}
+
+void Library::rememberPlaylist(const Playlist &playlist, const QList<Song> &songs)
+{
+    if (playlist.id.isEmpty() || !canEdit(playlist))
+        return;
+    QSet<QString> ids;
+    ids.reserve(songs.size());
+    for (const Song &song : songs)
+        ids.insert(song.id);
+    m_playlistCache.insert(playlist.id, {playlist.changed, std::move(ids)});
 }
 
 void Library::songIdsOf(const QString &kind, const QString &id, std::function<void(QStringList, QString)> then)
@@ -186,17 +210,32 @@ void Library::loadPlaylistMembership(const QString &kind, const QString &id, QOb
         for (const Playlist &entry : m_playlists.items()) {
             if (!canEdit(entry))
                 continue;
+            const auto cached = m_playlistCache.constFind(entry.id);
+            if (cached != m_playlistCache.cend() && cached->changed == entry.changed) {
+                const bool member = std::all_of(ids.begin(), ids.end(), [&](const QString &songId) {
+                    return cached->songIds.contains(songId);
+                });
+                ready.call({QJSValue(entry.id), QJSValue(member)});
+                continue;
+            }
             m_client->playlist(entry.id, [this, context, ready, ids, generation, playlistId = entry.id]
                                (const PlaylistWithSongs &playlist, const QString &error) {
-                if (!context || generation != m_generation)
+                if (generation != m_generation)
                     return;
-                if (!error.isEmpty())
-                    return reportError(error);
+                if (!error.isEmpty()) {
+                    if (context)
+                        reportError(error);
+                    return;
+                }
                 QSet<QString> present;
+                present.reserve(playlist.songs.size());
                 for (const Song &song : playlist.songs)
                     present.insert(song.id);
-                const bool member = std::all_of(ids.begin(), ids.end(), [&](const QString &id) {
-                    return present.contains(id);
+                m_playlistCache.insert(playlistId, {playlist.playlist.changed, present});
+                if (!context)
+                    return;
+                const bool member = std::all_of(ids.begin(), ids.end(), [&](const QString &songId) {
+                    return present.contains(songId);
                 });
                 ready.call({QJSValue(playlistId), QJSValue(member)});
             });
@@ -221,6 +260,7 @@ void Library::updatePlaylistSongs(const QString &id, const QStringList &added, c
         m_playlistSongUpdates.remove(id);
         if (!error.isEmpty())
             return reportError(error);
+        m_playlistCache.remove(id);
         if (!message.isEmpty())
             emit notice(message);
         emit playlistChanged(id);
@@ -325,6 +365,7 @@ void Library::deletePlaylist(const QString &playlistId)
             return;
         if (!error.isEmpty())
             return reportError(error);
+        m_playlistCache.remove(playlistId);
         emit playlistDeleted(playlistId);
         loadPlaylists();
     });

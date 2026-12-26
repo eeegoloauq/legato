@@ -248,6 +248,7 @@ def tone(shape=0, drums=False):
 
 class Handler(BaseHTTPRequestHandler):
     latency = 0.0
+    log_requests = False
 
     def log_message(self, *args):
         pass
@@ -293,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
         if q.get("u") != USER or q.get("t") != token:
             return self.api(error=(40, "Wrong username or password"))
         endpoint = url.path.rsplit("/", 1)[-1].removesuffix(".view")
+        if self.log_requests:
+            print("REQ", endpoint, flush=True)
         if endpoint == "ping":
             return self.api()
         if endpoint == "getAlbumList2":
@@ -429,8 +432,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=4533)
     parser.add_argument("--latency-ms", type=int, default=40, help="delay before each cover")
+    parser.add_argument("--log-requests", action="store_true", help="print each Subsonic endpoint called")
     args = parser.parse_args()
     Handler.latency = args.latency_ms / 1000
+    Handler.log_requests = args.log_requests
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"fake Subsonic server on http://127.0.0.1:{args.port} (user {USER}, password {PASSWORD})")
     server.serve_forever()

@@ -286,26 +286,32 @@ void ArtistDetails::fetch()
                         {u"coverArt"_s, latest.coverArt}, {u"year"_s, latest.year},
                         {u"songCount"_s, latest.songCount}, {u"hue"_s, hueOf(latest.id)}};
         }
+        m_releases = std::move(releases);
+        m_songs.clear();
+        m_fetchingSongs = false;
         emit changed();
         finish();
-        findAppearances(releases);
-        loadSongs(std::move(releases));
+        findAppearancesAndTopSongs(m_releases);
     }));
 }
 
-void ArtistDetails::findAppearances(const QList<Album> &own)
+void ArtistDetails::findAppearancesAndTopSongs(const QList<Album> &own)
 {
     QSet<QString> owned;
     for (const Album &album : own)
         owned.insert(album.id);
     client()->searchSongs(m_artist.name, AppearancesSearched, 0, guard([this, owned](const QList<Song> &songs, const QString &) {
-        // A failed search leaves the row out, as an empty one.
         QList<Album> albums;
+        QList<Song> played;
         QSet<QString> seen = owned;
         for (const Song &song : songs) {
             const bool sings = song.artistId == m_id
                 || std::any_of(song.artists.cbegin(), song.artists.cend(), [this](const ArtistRef &a) { return a.id == m_id; });
-            if (!sings || song.albumId.isEmpty() || seen.contains(song.albumId))
+            if (!sings)
+                continue;
+            if (owned.contains(song.albumId) && song.playCount > 0)
+                played.append(song);
+            if (song.albumId.isEmpty() || seen.contains(song.albumId))
                 continue;
             seen.insert(song.albumId);
             Album album;
@@ -321,50 +327,68 @@ void ArtistDetails::findAppearances(const QList<Album> &own)
         }
         std::stable_sort(albums.begin(), albums.end(), newerThan);
         m_appearsOn.set(albums);
-    }));
-}
 
-void ArtistDetails::loadSongs(QList<Album> releases)
-{
-    m_songs = QList<QList<Song>>(releases.size());
-    if (releases.isEmpty())
-        return chooseTopSongs();
-    auto waiting = std::make_shared<int>(int(releases.size()));
-    for (qsizetype i = 0; i < releases.size(); ++i) {
-        client()->album(releases.at(i).id, guard([this, i, waiting](AlbumWithSongs album, const QString &) {
-            // An album that fails to load leaves its songs out; the rest still play.
-            m_songs[i] = std::move(album.songs);
-            if (--*waiting == 0)
-                chooseTopSongs();
-        }));
-    }
-}
-
-void ArtistDetails::chooseTopSongs()
-{
-    QList<Song> played;
-    for (const QList<Song> &album : std::as_const(m_songs)) {
-        for (const Song &song : album) {
-            if (song.playCount > 0)
-                played.append(song);
+        if (!played.isEmpty()) {
+            std::stable_sort(played.begin(), played.end(),
+                             [](const Song &a, const Song &b) { return a.playCount > b.playCount; });
+            m_top.set(played.mid(0, TopCount));
+            return;
         }
-    }
-    std::stable_sort(played.begin(), played.end(), [](const Song &a, const Song &b) { return a.playCount > b.playCount; });
-    m_songsReady = true;
-    if (!played.isEmpty()) {
-        m_top.set(played.mid(0, TopCount));
-        emit changed();
-        return;
-    }
-    emit changed();
-    // Nothing played yet: what Last.fm says is popular, among the songs the server has.
-    client()->topSongs(m_artist.name, TopCount, guard([this](QList<Song> songs, const QString &) {
-        m_top.set(std::move(songs));
+        // Nothing played yet: what Last.fm says is popular, among the songs the server has.
+        client()->topSongs(m_artist.name, TopCount, guard([this](QList<Song> top, const QString &) {
+            m_top.set(std::move(top));
+        }));
     }));
+}
+
+void ArtistDetails::fetchSongsAndPlay(bool shuffle)
+{
+    m_pendingShuffle = shuffle;
+    if (m_fetchingSongs)
+        return;
+    m_fetchingSongs = true;
+    constexpr int MaxConcurrent = 4;
+    struct Fetch : std::enable_shared_from_this<Fetch> {
+        ArtistDetails *owner;
+        QList<Album> releases;
+        QList<QList<Song>> songs;
+        qsizetype next = 0;
+        qsizetype remaining = 0;
+
+        void pump()
+        {
+            while (next < releases.size() && next - (releases.size() - remaining) < MaxConcurrent) {
+                const qsizetype i = next++;
+                auto self = shared_from_this();
+                owner->client()->album(releases.at(i).id, owner->guard([self, i](AlbumWithSongs album, const QString &) {
+                    self->songs[i] = std::move(album.songs);
+                    if (--self->remaining == 0) {
+                        self->owner->m_fetchingSongs = false;
+                        self->owner->m_songs = std::move(self->songs);
+                        self->owner->play(self->owner->m_pendingShuffle);
+                        return;
+                    }
+                    self->pump();
+                }));
+            }
+        }
+    };
+    auto fetch = std::make_shared<Fetch>();
+    fetch->owner = this;
+    fetch->releases = m_releases;
+    fetch->songs = QList<QList<Song>>(fetch->releases.size());
+    fetch->remaining = fetch->releases.size();
+    fetch->pump();
 }
 
 void ArtistDetails::play(bool shuffle)
 {
+    if (m_releases.isEmpty())
+        return;
+    if (m_songs.isEmpty()) {
+        fetchSongsAndPlay(shuffle);
+        return;
+    }
     QList<Song> songs;
     for (const QList<Song> &album : std::as_const(m_songs))
         songs.append(album);
@@ -379,8 +403,9 @@ void ArtistDetails::clear()
     m_singles.set({});
     m_appearsOn.set({});
     m_top.set({});
+    m_releases.clear();
     m_songs.clear();
-    m_songsReady = false;
+    m_fetchingSongs = false;
     emit changed();
 }
 
@@ -512,6 +537,7 @@ void PlaylistDetails::fetch()
         if (!error.isEmpty())
             return finish(error);
         m_playlist = std::move(details.playlist);
+        library()->rememberPlaylist(m_playlist, details.songs);
         m_summary = songSummary(details.songs, false);
         m_songs.sync(std::move(details.songs), /*refreshRetained=*/true);
         emit changed();

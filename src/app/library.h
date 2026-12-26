@@ -6,6 +6,7 @@
 #include "models.h"
 #include "scrobbletracker.h"
 
+#include <QHash>
 #include <QJSValue>
 #include <QObject>
 #include <QSet>
@@ -95,6 +96,8 @@ public:
     Q_INVOKABLE void deletePlaylist(const QString &playlistId);
     // Whether the user may change the playlist: their own, unless the server says otherwise.
     bool canEdit(const Playlist &playlist) const;
+    // Warms the membership cache when a playlist page loads its songs.
+    void rememberPlaylist(const Playlist &playlist, const QList<Song> &songs);
     // Plays 500 random songs from the whole library (the server picks them).
     Q_INVOKABLE void shuffleLibrary();
     // Instant Mix (docs/design.md, "Instant Mix"): the artist and similar artists, mixed. Always
@@ -142,12 +145,18 @@ private:
     // Sends the listens not yet delivered, the new one last.
     void submitListens();
 
+    struct CachedPlaylist {
+        QDateTime changed;
+        QSet<QString> songIds;
+    };
+
     QNetworkAccessManager *m_network;
     SubsonicClient *m_client;
     CoverStore *m_covers;
     LyricsFinder *m_lyrics;
     Player *m_player = nullptr;
     QueueSync *m_queueSync = nullptr;
+    QHash<QString, CachedPlaylist> m_playlistCache;
     PlaylistModel m_playlists;
     RadioStationModel m_radioStations;
     bool m_radioLoading = false;
