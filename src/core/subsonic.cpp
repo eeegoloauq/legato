@@ -723,6 +723,29 @@ void SubsonicClient::radioStations(Done<QList<RadioStation>> done)
     fetch(u"getInternetRadioStations"_s, {}, &subsonic::parseRadioStations, std::move(done));
 }
 
+void SubsonicClient::createRadioStation(const QString &name, const QString &streamUrl, const QString &homePageUrl,
+                                        std::function<void(QString)> done)
+{
+    QUrlQuery params{{u"name"_s, name}, {u"streamUrl"_s, streamUrl}};
+    if (!homePageUrl.isEmpty())
+        params.addQueryItem(u"homepageUrl"_s, homePageUrl);
+    send(u"createInternetRadioStation"_s, params, std::move(done));
+}
+
+void SubsonicClient::updateRadioStation(const QString &id, const QString &name, const QString &streamUrl,
+                                        const QString &homePageUrl, std::function<void(QString)> done)
+{
+    QUrlQuery params{{u"id"_s, id}, {u"name"_s, name}, {u"streamUrl"_s, streamUrl}};
+    if (!homePageUrl.isEmpty())
+        params.addQueryItem(u"homepageUrl"_s, homePageUrl);
+    send(u"updateInternetRadioStation"_s, params, std::move(done));
+}
+
+void SubsonicClient::deleteRadioStation(const QString &id, std::function<void(QString)> done)
+{
+    send(u"deleteInternetRadioStation"_s, QUrlQuery{{u"id"_s, id}}, std::move(done));
+}
+
 void SubsonicClient::searchSongs(const QString &query, int size, int offset, Done<QList<Song>> done)
 {
     const QUrlQuery params{{u"query"_s, query},

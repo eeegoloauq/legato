@@ -117,10 +117,6 @@ void Library::setServer(const Credentials &credentials)
     if (m_player)
         m_player->setAnalysisDirectory(configured() ? mixRoot() + m_client->cacheKey() : QString());
     m_playlists.set({});
-    m_radioStations.set({});
-    m_radioLoading = false;
-    m_radioError.clear();
-    emit radioChanged();
     // They belong to the previous server's songs.
     m_unsent.clear();
     m_scrobbles.start({}, 0);
@@ -569,47 +565,74 @@ void Library::playPlaylist(const QString &playlistId, bool shuffle)
     });
 }
 
-void Library::loadRadioStations()
+void Library::playRadio(const QString &stationId, const QString &name, const QString &streamUrl)
 {
-    if (!configured())
+    if (!m_player || stationId.isEmpty() || name.trimmed().isEmpty())
         return;
-    m_radioLoading = true;
-    m_radioError.clear();
-    emit radioChanged();
-    m_client->radioStations([this, generation = m_generation](QList<RadioStation> stations, const QString &error) {
-        if (generation != m_generation)
-            return;
-        m_radioLoading = false;
-        if (!error.isEmpty()) {
-            m_radioError = error;
-            emit radioChanged();
-            return;
-        }
-        m_radioError.clear();
-        if (stations != m_radioStations.items())
-            m_radioStations.set(std::move(stations));
-        emit radioChanged();
-    });
-}
-
-void Library::playRadio(const QString &stationId)
-{
-    if (!m_player)
-        return;
-    const auto &stations = m_radioStations.items();
-    const auto at = std::find_if(stations.cbegin(), stations.cend(),
-                                 [&stationId](const RadioStation &s) { return s.id == stationId; });
-    if (at == stations.cend())
-        return;
-    const QUrl url(at->streamUrl, QUrl::StrictMode);
+    const QUrl url(streamUrl.trimmed(), QUrl::StrictMode);
     if (!subsonic::isHttpStreamUrl(url))
         return reportError(tr("Invalid radio stream address"));
     Song stream;
-    stream.id = u"radio:"_s + at->id;
-    stream.title = at->name;
-    stream.artist = url.host();
-    stream.album = tr("Internet Radio");
+    stream.id = u"radio:"_s + stationId;
+    stream.title = name.trimmed();
     m_player->play({stream}, {url}, 0, tr("Radio"));
+}
+
+void Library::createRadioStation(const QString &name, const QString &streamUrl, const QString &homePageUrl)
+{
+    const QString trimmedName = name.trimmed();
+    const QUrl stream(streamUrl.trimmed(), QUrl::StrictMode);
+    const QString trimmedHome = homePageUrl.trimmed();
+    if (!configured() || trimmedName.isEmpty() || !subsonic::isHttpStreamUrl(stream))
+        return reportError(tr("Enter a station name and a valid http(s) stream URL"));
+    if (!trimmedHome.isEmpty() && !subsonic::isHttpStreamUrl(QUrl(trimmedHome, QUrl::StrictMode)))
+        return reportError(tr("Invalid website address"));
+    m_client->createRadioStation(trimmedName, stream.toString(QUrl::FullyEncoded), trimmedHome,
+                                 [this, trimmedName, generation = m_generation](const QString &error) {
+        if (generation != m_generation)
+            return;
+        if (!error.isEmpty())
+            return reportError(error);
+        emit notice(tr("Added %1").arg(trimmedName));
+        emit radioStationsChanged();
+    });
+}
+
+void Library::updateRadioStation(const QString &id, const QString &name, const QString &streamUrl,
+                                 const QString &homePageUrl)
+{
+    const QString trimmedName = name.trimmed();
+    const QUrl stream(streamUrl.trimmed(), QUrl::StrictMode);
+    const QString trimmedHome = homePageUrl.trimmed();
+    if (!configured() || id.isEmpty() || trimmedName.isEmpty() || !subsonic::isHttpStreamUrl(stream))
+        return reportError(tr("Enter a station name and a valid http(s) stream URL"));
+    if (!trimmedHome.isEmpty() && !subsonic::isHttpStreamUrl(QUrl(trimmedHome, QUrl::StrictMode)))
+        return reportError(tr("Invalid website address"));
+    m_client->updateRadioStation(id, trimmedName, stream.toString(QUrl::FullyEncoded), trimmedHome,
+                                 [this, trimmedName, generation = m_generation](const QString &error) {
+        if (generation != m_generation)
+            return;
+        if (!error.isEmpty())
+            return reportError(error);
+        emit notice(tr("Updated %1").arg(trimmedName));
+        emit radioStationsChanged();
+    });
+}
+
+void Library::deleteRadioStation(const QString &id)
+{
+    if (!configured() || id.isEmpty())
+        return;
+    m_client->deleteRadioStation(id, [this, id, generation = m_generation](const QString &error) {
+        if (generation != m_generation)
+            return;
+        if (!error.isEmpty())
+            return reportError(error);
+        if (m_player && m_player->songId() == u"radio:"_s + id)
+            m_player->stop();
+        emit notice(tr("Station deleted"));
+        emit radioStationsChanged();
+    });
 }
 
 void Library::shuffleLibrary()

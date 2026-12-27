@@ -178,11 +178,25 @@ Rectangle {
 
                 RoundedImage {
                     anchors.fill: parent
-                    visible: Player.hasSong
+                    visible: Player.hasSong && (!Player.radio || Player.coverArt !== "")
                     radius: 12
                     crossfade: true
                     crossfadeMs: root.turnMs
                     coverArt: Player.coverArt
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    visible: Player.radio && Player.coverArt === ""
+                    radius: 12
+                    color: Qt.rgba(1, 1, 1, 0.08)
+
+                    Glyph {
+                        anchors.centerIn: parent
+                        name: "music_note"
+                        size: Math.round(column.coverSize * 0.34)
+                        color: Qt.rgba(1, 1, 1, 0.34)
+                    }
                 }
 
                 // A right click on the cover opens the "…" menu at the pointer.
@@ -258,11 +272,42 @@ Rectangle {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 22
+                Layout.bottomMargin: 12
+                visible: Player.radio
+                spacing: 12
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 4
+                    radius: 2
+                    color: Qt.rgba(1, 1, 1, 0.22)
+                }
+
+                Text {
+                    text: qsTr("LIVE")
+                    color: root.dim
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 1.2
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 4
+                    radius: 2
+                    color: Qt.rgba(1, 1, 1, 0.22)
+                }
+            }
+
             BarSlider {
                 id: seek
 
                 Layout.fillWidth: true
                 Layout.topMargin: 18
+                visible: !Player.radio
                 from: 0
                 to: Math.max(1, Player.duration)
                 trackHeight: 5
@@ -289,6 +334,7 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
+                visible: !Player.radio
 
                 Text {
                     text: Theme.formatTime(seek.pressed ? seek.value : Player.position)

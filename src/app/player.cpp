@@ -25,7 +25,7 @@ namespace legato {
 namespace {
 
 // Reply ids of the observed properties; events are matched by name.
-enum Observed : uint64_t { Pause = 1, TimePos, Path, IdleActive, Seekable, PartiallySeekable };
+enum Observed : uint64_t { Pause = 1, TimePos, Path, IdleActive, Seekable, PartiallySeekable, MediaTitle };
 // Reply id of the bass swap's filter commands, whose failures are logged.
 constexpr uint64_t BassReply = 100;
 
@@ -128,6 +128,7 @@ bool Player::createDeck(Deck &deck, int index)
     mpv_observe_property(mpv, PartiallySeekable, "partially-seekable", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, Path, "path", MPV_FORMAT_STRING);
     mpv_observe_property(mpv, IdleActive, "idle-active", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, MediaTitle, "media-title", MPV_FORMAT_STRING);
     m_wakeSlots[index] = {this, index};
     mpv_set_wakeup_callback(mpv, [](void *context) {
         const auto *slot = static_cast<const WakeSlot *>(context);
@@ -151,6 +152,25 @@ const Song &Player::song() const
 {
     const QueueEntry *entry = m_queue.current();
     return entry ? entry->song : emptySong();
+}
+
+QString Player::title() const
+{
+    if (isRadio() && !m_streamTitle.isEmpty())
+        return m_streamTitle;
+    return song().title;
+}
+
+QString Player::artist() const
+{
+    if (isRadio())
+        return m_streamTitle.isEmpty() ? tr("Live Radio") : song().title;
+    return song().artist;
+}
+
+QString Player::album() const
+{
+    return isRadio() ? QString() : song().album;
 }
 
 void Player::command(Deck &deck, std::initializer_list<const char *> args)
@@ -529,6 +549,7 @@ void Player::dropOther()
 
 void Player::announceSong()
 {
+    m_streamTitle.clear();
     m_artists = artistList(song().artists);
     emit songChanged();
     emit starredChanged();
@@ -657,6 +678,18 @@ void Player::onProperty(int index, const mpv_event_property &property)
         m_position = 0;
         updateNext(true);
         announceSong();
+    } else if (name == "media-title") {
+        if (!isRadio() || property.format != MPV_FORMAT_STRING)
+            return;
+        QString live = QString::fromUtf8(*static_cast<char **>(property.data)).trimmed();
+        // mpv falls back to the stream URL or filename when a station sends no ICY title.
+        if (live.startsWith("http://"_L1, Qt::CaseInsensitive) || live.startsWith("https://"_L1, Qt::CaseInsensitive)
+            || live == song().title || live == QString::fromUtf8(deck.currentUrl))
+            live.clear();
+        if (live == m_streamTitle)
+            return;
+        m_streamTitle = std::move(live);
+        emit songChanged();
     } else if (name == "idle-active" && flag() && hasSong() && !m_ended) {
         if (m_sleepEndOfSong) {
             m_sleepEndOfSong = false;

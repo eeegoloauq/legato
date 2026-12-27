@@ -230,7 +230,7 @@ class RadioStationModel : public ListModel
 {
     Q_OBJECT
     QML_ELEMENT
-    QML_UNCREATABLE("Radio stations come from Library.radioStations")
+    QML_UNCREATABLE("Radio stations come from RadioList")
     LEGATO_LIST_MODEL_ROWS(RadioStation)
 
 public:

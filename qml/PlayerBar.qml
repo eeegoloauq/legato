@@ -301,11 +301,26 @@ Item {
 
             RoundedImage {
                 anchors.fill: parent
+                visible: !Player.radio || Player.coverArt !== ""
                 radius: 6
                 crossfade: true
                 // A mix turns the cover as slowly as the songs change.
                 crossfadeMs: Player.mixing ? Math.round(Player.mixSeconds * 1000) : Theme.normalMs
                 coverArt: Player.coverArt
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                visible: Player.radio && Player.coverArt === ""
+                radius: 6
+                color: Theme.fill2
+
+                Glyph {
+                    anchors.centerIn: parent
+                    name: "music_note"
+                    size: 18
+                    color: Theme.text2
+                }
             }
 
             TapHandler {
@@ -347,7 +362,8 @@ Item {
                 property bool held: false
 
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(Player.quality !== "" ? badge.implicitWidth : 0, held ? mixingLabel.implicitWidth : 0)
+                width: Math.max((Player.radio || Player.quality !== "") ? badge.implicitWidth : 0,
+                                held ? mixingLabel.implicitWidth : 0)
                 height: badge.implicitHeight
                 visible: width > 0
 
@@ -368,7 +384,7 @@ Item {
 
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Player.quality
+                    text: Player.radio ? qsTr("LIVE") : Player.quality
                     opacity: Player.mixing ? 0 : 1
 
                     Behavior on opacity {
@@ -480,7 +496,8 @@ Item {
 
                 Text {
                     anchors.right: parent.right
-                    text: Player.duration > 0
+                    text: Player.radio ? qsTr("LIVE")
+                        : Player.duration > 0
                         ? "-" + Theme.formatTime(Player.duration - (seek.pressed ? seek.value : Player.position)) : "—"
                     color: Theme.text2
                     font.pixelSize: Theme.fsTiny

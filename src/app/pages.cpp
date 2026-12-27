@@ -77,6 +77,7 @@ void LibraryQuery::componentComplete()
     });
     connect(m_library, &Library::starChanged, this, &LibraryQuery::onStarChanged);
     connect(m_library, &Library::playlistChanged, this, &LibraryQuery::onPlaylistChanged);
+    connect(m_library, &Library::radioStationsChanged, this, &LibraryQuery::onRadioStationsChanged);
     reload();
 }
 
@@ -424,6 +425,17 @@ void ArtistDetails::onStarChanged(const QString &id, bool starred)
         m_artist.starred = starred;
         emit changed();
     }
+}
+
+// RadioList
+
+void RadioList::fetch()
+{
+    client()->radioStations(guard([this](QList<RadioStation> stations, const QString &error) {
+        if (error.isEmpty() && stations != m_model.items())
+            m_model.set(std::move(stations));
+        finish(error);
+    }));
 }
 
 // AllSongs

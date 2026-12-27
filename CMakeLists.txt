@@ -106,6 +106,7 @@ qt_add_qml_module(legato
     qml/QualityBadge.qml
     qml/QueueRow.qml
     qml/RadioPage.qml
+    qml/RadioStationDialog.qml
     qml/ResizeEdges.qml
     qml/RoundedImage.qml
     qml/Scroller.qml

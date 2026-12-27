@@ -132,9 +132,9 @@ public:
     // mpv has the current song: false for a restored queue not played yet and after the queue ended.
     bool songLoaded() const { return hasSong() && !m_ended; }
     QString songId() const { return song().id; }
-    QString title() const { return song().title; }
-    QString artist() const { return song().artist; }
-    QString album() const { return song().album; }
+    QString title() const;
+    QString artist() const;
+    QString album() const;
     QString albumId() const { return song().albumId; }
     QVariantList artists() const { return m_artists; }
     QString coverArt() const { return song().coverArt; }
@@ -297,6 +297,7 @@ private:
     int m_active = 0;
     CoverStore *m_covers = nullptr;
     PlayQueue m_queue;
+    QString m_streamTitle;
     QVariantList m_artists;
     SongModel m_upNext;
     QString m_from;

@@ -308,6 +308,11 @@ public:
     void playlists(Done<QList<Playlist>> done);
     void playlist(const QString &id, Done<PlaylistWithSongs> done);
     void radioStations(Done<QList<RadioStation>> done);
+    void createRadioStation(const QString &name, const QString &streamUrl, const QString &homePageUrl,
+                            std::function<void(QString error)> done);
+    void updateRadioStation(const QString &id, const QString &name, const QString &streamUrl,
+                            const QString &homePageUrl, std::function<void(QString error)> done);
+    void deleteRadioStation(const QString &id, std::function<void(QString error)> done);
     // createPlaylist: a new playlist of the user's with `songIds`. The answer is the new playlist
     // (Subsonic 1.14 and later); an older server sends none, and its id is empty.
     void createPlaylist(const QString &name, const QStringList &songIds, Done<Playlist> done);

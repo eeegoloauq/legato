@@ -51,6 +51,7 @@ protected:
     virtual void onStarChanged(const QString &id, bool starred) = 0;
     // A playlist's songs or name changed.
     virtual void onPlaylistChanged(const QString &) {}
+    virtual void onRadioStationsChanged() {}
 
     Library *library() const { return m_library; }
     SubsonicClient *client() const;
@@ -259,6 +260,27 @@ private:
     QList<QList<Song>> m_songs;
     bool m_fetchingSongs = false;
     bool m_pendingShuffle = false;
+};
+
+class RadioList : public LibraryQuery
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(legato::RadioStationModel *model READ model CONSTANT)
+
+public:
+    using LibraryQuery::LibraryQuery;
+
+    RadioStationModel *model() { return &m_model; }
+
+protected:
+    void fetch() override;
+    void clear() override { m_model.set({}); }
+    void onStarChanged(const QString &, bool) override {}
+    void onRadioStationsChanged() override { reload(); }
+
+private:
+    RadioStationModel m_model;
 };
 
 // Every song of the library, a page at a time as the list scrolls (fetchMore).

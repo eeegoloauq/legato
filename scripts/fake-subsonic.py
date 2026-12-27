@@ -81,6 +81,12 @@ PLAYLISTS = [
     {"id": "p4", "name": "Shared by Sam", "comment": "", "owner": "sam", "readonly": True,
      "changed": "2026-10-20T10:00:00Z", "songs": [f"a{i}-s3" for i in range(5, 200, 31)]},
 ]
+RADIO_STATIONS = [
+    {"id": "r1", "name": "dublab", "streamUrl": "https://dublab.out.airtime.pro/dublab_a",
+     "homePageUrl": "https://www.dublab.com"},
+    {"id": "r2", "name": "FIP", "streamUrl": "https://icecast.radiofrance.fr/fip-hifi.aac",
+     "homePageUrl": "https://www.radiofrance.fr/fip"},
+]
 
 
 def now():
@@ -342,6 +348,28 @@ class Handler(BaseHTTPRequestHandler):
                 "artist": [a for a in artists() if a["id"] in STARRED]}})
         if endpoint == "getPlaylists":
             return self.api({"playlists": {"playlist": [playlist(p) for p in PLAYLISTS]}})
+        if endpoint == "getInternetRadioStations":
+            return self.api({"internetRadioStations": {"internetRadioStation": list(RADIO_STATIONS)}})
+        if endpoint == "createInternetRadioStation":
+            next_id = max((int(r["id"][1:]) for r in RADIO_STATIONS), default=0) + 1
+            RADIO_STATIONS.append({"id": f"r{next_id}", "name": q.get("name", ""),
+                                   "streamUrl": q.get("streamUrl", ""),
+                                   "homePageUrl": q.get("homepageUrl", "")})
+            return self.api()
+        if endpoint == "updateInternetRadioStation":
+            r = next((r for r in RADIO_STATIONS if r["id"] == q.get("id")), None)
+            if not r:
+                return self.api(error=(70, "Station not found"))
+            r["name"] = q.get("name", r["name"])
+            r["streamUrl"] = q.get("streamUrl", r["streamUrl"])
+            r["homePageUrl"] = q.get("homepageUrl", "")
+            return self.api()
+        if endpoint == "deleteInternetRadioStation":
+            r = next((r for r in RADIO_STATIONS if r["id"] == q.get("id")), None)
+            if not r:
+                return self.api(error=(70, "Station not found"))
+            RADIO_STATIONS.remove(r)
+            return self.api()
         if endpoint == "getPlaylist":
             p = next((p for p in PLAYLISTS if p["id"] == q.get("id")), None)
             if not p:
