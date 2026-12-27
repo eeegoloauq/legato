@@ -17,14 +17,14 @@ mpv_commit=e471496c56f0f49c133bd88b50aed62b845f1909
 dir=$1
 mkdir -p "$dir/licenses"
 archive=$(mktemp -d)/$mpv_file
-curl -fsSL -o "$archive" \
+curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" \
   "https://github.com/eeegoloauq/lumeo/releases/download/deps-libmpv-$mpv_date/$mpv_file"
 echo "$mpv_sha256  $archive" | sha256sum -c
 7z x -bd -o"$dir" "$archive" >/dev/null
 rm -rf "$(dirname "$archive")"
 
 for file in Copyright LICENSE.GPL LICENSE.LGPL; do
-  curl -fsSL -o "$dir/licenses/$file" \
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$dir/licenses/$file" \
     "https://raw.githubusercontent.com/mpv-player/mpv/$mpv_commit/$file"
 done
 cat > "$dir/licenses/SOURCE.txt" <<SOURCE

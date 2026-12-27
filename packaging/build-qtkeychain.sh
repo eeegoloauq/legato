@@ -15,7 +15,7 @@ native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1
 dir=$1
 mkdir -p "$dir"
 work=$(mktemp -d)
-curl -fsSL -o "$work/qtkeychain.tar.gz" \
+curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$work/qtkeychain.tar.gz" \
   "https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/$version.tar.gz"
 echo "$sha256  $work/qtkeychain.tar.gz" | sha256sum -c
 tar xzf "$work/qtkeychain.tar.gz" -C "$work"
