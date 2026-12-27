@@ -77,6 +77,17 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.5~beta.3" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Redesigned Radio page with Add, Edit, and Delete station support</li>
+          <li>Live track titles (ICY metadata) and LIVE indicator for internet radio streams</li>
+          <li>Faster artist pages and instant playlist membership checkmarks</li>
+          <li>Fixed full-screen player time formatting for tracks over an hour and disabled starring on radio streams</li>
+          <li>Smoother cover switching across servers and off-UI-thread lyrics cache I/O</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5~beta.2" date="2026-12-23">
       <description>
         <ul>
