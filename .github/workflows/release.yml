@@ -23,12 +23,12 @@ jobs:
     # Named, not latest: the machine the bundle is built on sets the oldest glibc it runs on.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # What building against Qt needs from the machine; libmpv and QtKeychain are linked, not
       # carried, and rsvg renders the icons.
       - name: build dependencies
         timeout-minutes: 10
-        uses: eeegoloauq/.github/actions/apt-install@main
+        uses: eeegoloauq/.github/actions/apt-install@5f3b2b0a692f0af36c85af7210407a866b68e0ee # main
         with:
           packages: >-
             cmake ninja-build pkg-config
@@ -37,7 +37,7 @@ jobs:
         run: echo "CMAKE_PREFIX_PATH=$(scripts/install-qt.sh)" >> "$GITHUB_ENV"
       - name: build
         run: packaging/build-dist.sh "${GITHUB_REF_NAME#v}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tarball
           path: dist/*.tar.gz
@@ -48,14 +48,14 @@ jobs:
     # Fedora's own container: the spec's %check runs Fedora's validators.
     container: fedora:46
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: dnf install -y rpm-build desktop-file-utils appstream tar python3
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: tarball
           path: dist
       - run: packaging/build-rpm.sh "${GITHUB_REF_NAME#v}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rpm
           path: dist/rpmbuild/RPMS/**/*.rpm
@@ -66,8 +66,8 @@ jobs:
     # Arch's own container, for makepkg and the compression it expects.
     container: archlinux:base-devel
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: tarball
           path: dist
@@ -76,7 +76,7 @@ jobs:
           useradd -m builder
           chown -R builder .
           su builder -c "packaging/build-arch.sh '${GITHUB_REF_NAME#v}'"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: arch
           path: dist/*.pkg.tar.zst
@@ -88,7 +88,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Qt, its MinGW and Ninja; Inno Setup is on the image, but not on PATH.
       - name: qt
         run: |
@@ -100,7 +100,7 @@ jobs:
           echo 'C:\Program Files (x86)\Inno Setup 6' >> "$GITHUB_PATH"
           echo "CMAKE_PREFIX_PATH=$(cygpath -m "$qt")" >> "$GITHUB_ENV"
       - run: packaging/build-windows.sh "${GITHUB_REF_NAME#v}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows
           path: dist/*.exe
@@ -114,8 +114,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
       - name: collect
@@ -126,16 +126,16 @@ jobs:
           cd dist && sha256sum * > SHA256SUMS
       # The tag message is the headline; the items are the release's in the AppStream file.
       - id: headline
-        uses: eeegoloauq/.github/actions/tag-release-notes@main
+        uses: eeegoloauq/.github/actions/tag-release-notes@5f3b2b0a692f0af36c85af7210407a866b68e0ee # main
         with:
           mode: subject
           output: ${{ runner.temp }}/subject.md
       - id: notes
-        uses: eeegoloauq/.github/actions/appstream-notes@main
+        uses: eeegoloauq/.github/actions/appstream-notes@5f3b2b0a692f0af36c85af7210407a866b68e0ee # main
         with:
           metainfo: packaging/io.github.eeegoloauq.legato.metainfo.xml
           headline-file: ${{ steps.headline.outputs.path }}
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           files: dist/*
           body_path: ${{ steps.notes.outputs.path }}
@@ -144,4 +144,4 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
       # A beta outlives nothing newer: the one just published replaces the betas before it, and a
       # release its own. Their tags stay in git.
-      - uses: eeegoloauq/.github/actions/prune-prereleases@main
+      - uses: eeegoloauq/.github/actions/prune-prereleases@5f3b2b0a692f0af36c85af7210407a866b68e0ee # main

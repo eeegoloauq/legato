@@ -37,12 +37,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # libmpv and QtKeychain are the system's (docs/architecture.md); D-Bus runs the MPRIS test,
       # Xvfb, Mesa and the xcb libraries of Qt's xcb plugin the app test.
       - name: build dependencies
         timeout-minutes: 10
-        uses: eeegoloauq/.github/actions/apt-install@main
+        uses: eeegoloauq/.github/actions/apt-install@5f3b2b0a692f0af36c85af7210407a866b68e0ee # main
         with:
           packages: >-
             cmake ninja-build pkg-config ccache mold
@@ -51,12 +51,12 @@ jobs:
             libx11-xcb1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0
             libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1
       # Not when release.yml calls this: a release restores no cache (see there).
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: github.workflow == 'ci'
         with:
           path: ~/.cache/legato/qt
           key: qt-${{ hashFiles('scripts/install-qt.sh') }}
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: github.workflow == 'ci'
         with:
           path: ~/.cache/ccache
@@ -84,10 +84,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: build dependencies
         timeout-minutes: 10
-        uses: eeegoloauq/.github/actions/apt-install@main
+        uses: eeegoloauq/.github/actions/apt-install@5f3b2b0a692f0af36c85af7210407a866b68e0ee # main
         with:
           packages: >-
             cmake ninja-build pkg-config ccache mold
@@ -95,13 +95,13 @@ jobs:
             libmpv-dev qtkeychain-qt6-dev dbus xvfb libgl1-mesa-dri
             libx11-xcb1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0
             libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: github.workflow == 'ci'
         with:
           path: ~/.cache/legato/qt
           key: qt-${{ hashFiles('scripts/install-qt.sh') }}
       # Objects of their own: a sanitized object is not the dev build's.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: github.workflow == 'ci'
         with:
           path: ~/.cache/ccache
@@ -159,7 +159,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: qt
         run: |
           dir=$(cygpath -u "$RUNNER_TEMP")/qt
@@ -201,7 +201,7 @@ jobs:
           sha=${GITHUB_SHA::7}
           MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
             "/DVersion=0.0.0-$sha" "/DFileVersion=0.0.0" packaging/legato.iss
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.workflow == 'ci'
         with:
           name: legato-windows-setup
