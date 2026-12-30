@@ -1,0 +1,45 @@
+# Manual RPM build for testing dev on Fedora.
+# Note: adding .forgejo/workflows/ makes Forgejo ignore .github/workflows.
+name: rpm
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rpm:
+    runs-on: docker
+    container:
+      image: local/qt-rpm:latest
+      volumes:
+        - ci-qt:/root/.cache/qt
+        - ci-ccache:/root/.cache/ccache
+    env:
+      CCACHE_DIR: /root/.cache/ccache/legato-rpm
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPRESS: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Ensure Qt 6.12
+        run: |
+          if [ ! -d /root/.cache/qt/6.12.0/gcc_64 ]; then
+            scripts/install-qt.sh /root/.cache/qt
+          fi
+          echo "CMAKE_PREFIX_PATH=/root/.cache/qt/6.12.0/gcc_64" >> "$GITHUB_ENV"
+      - name: Build RPM
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_EXE_LINKER_FLAGS: -fuse-ld=mold
+        run: |
+          ver="0.0.0-dev.${GITHUB_SHA::7}"
+          packaging/build-rpm.sh "$ver"
+          ls -lh dist/rpmbuild/RPMS/*/*.rpm
+          ccache -s | head -n 12
+      - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: legato-rpm
+          path: dist/rpmbuild/RPMS/*/*.rpm
+          retention-days: 7
