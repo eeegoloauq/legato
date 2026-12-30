@@ -2,8 +2,8 @@
 # and a Windows installer, each carrying the Qt the app was tested with. All come out of packaging/,
 # which is also what a person runs by hand: the workflow only runs those scripts.
 #
-# No job here restores a cache: a release is built from what the pinned versions download, not from
-# state an earlier run left behind (a cache is a way into the artifact). ci.yml on main caches.
+# Only the pinned Qt toolchain cache (keyed by scripts/install-qt.sh) is restored so a tag does not
+# download Qt five times in parallel; build objects and downloaded libraries remain clean.
 name: release
 
 on:
@@ -33,8 +33,17 @@ jobs:
           packages: >-
             cmake ninja-build pkg-config
             libgl-dev libegl-dev libxkbcommon-dev libmpv-dev qtkeychain-qt6-dev librsvg2-bin
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/legato/qt
+          key: qt-linux-${{ hashFiles('scripts/install-qt.sh') }}
       - name: qt
-        run: echo "CMAKE_PREFIX_PATH=$(scripts/install-qt.sh)" >> "$GITHUB_ENV"
+        run: |
+          if [ ! -d ~/.cache/legato/qt/6.12.0/gcc_64 ]; then
+            scripts/install-qt.sh >/dev/null
+            rm -rf ~/.cache/legato/qt/aqt
+          fi
+          echo "CMAKE_PREFIX_PATH=$HOME/.cache/legato/qt/6.12.0/gcc_64" >> "$GITHUB_ENV"
       - name: build
         run: packaging/build-dist.sh "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -90,10 +99,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Qt, its MinGW and Ninja; Inno Setup is on the image, but not on PATH.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/qt
+          key: qt-win-${{ hashFiles('scripts/install-qt.sh') }}
       - name: qt
         run: |
           dir=$(cygpath -u "$RUNNER_TEMP")/qt
-          qt=$(scripts/install-qt.sh "$dir")
+          qt="$dir/6.12.0/mingw_64"
+          if [ ! -d "$qt" ]; then
+            qt=$(scripts/install-qt.sh "$dir")
+            rm -rf "$dir/aqt"
+          fi
           for path in "$qt/bin" "$dir/Tools/mingw1310_64/bin" "$dir/Tools/Ninja"; do
             cygpath -w "$path"
           done >> "$GITHUB_PATH"
