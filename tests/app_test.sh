@@ -19,10 +19,16 @@ trap cleanup EXIT
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 python3 "$server" --port "$port" --latency-ms 0 >"$work/server.log" 2>&1 &
 server_pid=$!
-for _ in $(seq 50); do
-    python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/rest/ping')" 2>/dev/null && break
-    sleep 0.1
-done
+python3 - "$port" <<'PY'
+import sys, time, urllib.request
+url = f"http://127.0.0.1:{sys.argv[1]}/rest/ping"
+for _ in range(100):
+    try:
+        urllib.request.urlopen(url, timeout=1).close()
+        break
+    except OSError:
+        time.sleep(0.05)
+PY
 
 # A session bus of its own for MPRIS and the keychain's question, as the mpris test has.
 bus=
@@ -35,6 +41,6 @@ env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u AL
     LEGATO_TEST_SERVER_URL="http://127.0.0.1:$port" LEGATO_TEST_USERNAME=test LEGATO_TEST_PASSWORD=test \
     QT_QPA_PLATFORM=xcb \
     $bus xvfb-run -a -s '-screen 0 1600x1000x24' \
-    "$app" --open albums --play 0 --panel queue --screenshot "$work/window.png" --delay 8000
+    "$app" --open albums --play 0 --panel queue --screenshot "$work/window.png" --delay "${LEGATO_APP_TEST_DELAY:-4000}"
 
 [ -s "$work/window.png" ] || { echo "app_test: no screenshot" >&2; exit 1; }
